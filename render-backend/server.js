@@ -471,6 +471,29 @@ app.post("/api/tokens", async (req, res) => {
   res.json(data);
 });
 
+// 批量同步：先删同 roleid 再插入（不需要唯一约束）
+app.post("/api/tokens/sync", async (req, res) => {
+  const tokens = req.body;
+  if (!Array.isArray(tokens)) {
+    return res.status(400).json({ error: "body must be an array of tokens" });
+  }
+  if (tokens.length === 0) return res.json({ synced: 0, tokens: [] });
+
+  // 提取 roleid 列表，先删除已存在的
+  const roleIds = tokens.map((t) => t.roleid).filter(Boolean);
+  if (roleIds.length > 0) {
+    await supabase.from("tokens").delete().in("roleid", roleIds);
+  }
+
+  // 再插入所有
+  const { data, error } = await supabase
+    .from("tokens")
+    .insert(tokens)
+    .select();
+  if (error) return res.status(400).json({ error: error.message });
+  res.json({ synced: data.length, tokens: data });
+});
+
 app.delete("/api/tokens/:id", async (req, res) => {
   const { error } = await supabase
     .from("tokens")
