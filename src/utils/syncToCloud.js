@@ -2,12 +2,12 @@
 // 把前端 IndexedDB 里的 token 同步到 Railway 后端 Supabase
 // 独立模块，不碰原有 tokenStore 核心逻辑
 
-const RAILWAY_API_BASE =
+export const RAILWAY_API_BASE =
   (import.meta.env.VITE_RAILWAY_API_BASE ||
     "https://positive-communication-production-2573197c.up.railway.app") +
   "/api";
 
-const API_KEY = import.meta.env.VITE_API_KEY || "lbcabc123xyz789";
+export const API_KEY = import.meta.env.VITE_API_KEY || "lbcabc123xyz789";
 
 /**
  * 把前端 IndexedDB gameTokens 转换为后端 Supabase tokens 表格式
