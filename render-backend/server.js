@@ -124,6 +124,21 @@ const TASK_DEFINITIONS = {
       { cmd: "mergebox_openbox", params: {} },
     ],
   },
+  clubSignupCamp: {
+    name: "自动报名营地",
+    requireLeader: true,
+    commands: [{ cmd: "legionmatch_signup", params: {} }],
+  },
+  clubSignupSalt: {
+    name: "自动报名盐场",
+    requireLeader: true,
+    commands: [{ cmd: "legion_signup", params: {} }],
+  },
+  clubSignupPeach: {
+    name: "自动报名蟠桃",
+    requireLeader: true,
+    commands: [{ cmd: "legion_payloadsignup", params: {} }],
+  },
   dailyBundle: {
     name: "一键日常",
     commands: [
@@ -170,6 +185,74 @@ async function loadTokens() {
   return data || [];
 }
 
+// ==================== 俱乐部报名辅助 ====================
+// 职位：1=会长(团长) 2=副会长(副团长) 0=普通成员
+const LEADER_JOBS = [1, 2];
+
+/** 报名窗口未开放 / 已报名等属于正常跳过，不计为错误 */
+function isSignupSkipMessage(message) {
+  return /不在规定时间|未到报名|报名阶段|已报名|已参加|重复报名|4800080/.test(
+    String(message || ""),
+  );
+}
+
+/**
+ * 通过 legion_getinfo 查询指定角色在俱乐部的职位
+ * @returns {Promise<number|null>} 1/2/0，查询失败返回 null
+ */
+async function getClubJob(client, roleId) {
+  try {
+    const legion = await client.sendWithPromise("legion_getinfo", {}, 8000);
+    const members = legion?.info?.members || {};
+    const member = members[roleId] ?? members[String(roleId)];
+    if (!member) return null;
+    const job = Number(member.job);
+    return Number.isFinite(job) ? job : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 报名类任务：只有会长/副会长才执行，其他人返回跳过结果由调用方汇总
+ * @returns {Promise<{skipped: boolean, reason?: string}>}
+ */
+async function runLeaderSignupCommands(client, task, token, roleInfo, commands) {
+  const roleId = roleInfo?.role?.roleId;
+  const job = roleId === undefined ? null : await getClubJob(client, roleId);
+
+  if (!LEADER_JOBS.includes(job)) {
+    return {
+      skipped: true,
+      reason:
+        job === null ? "未获取到俱乐部职位" : "当前账号不是团长/副团长",
+    };
+  }
+
+  for (const { cmd } of commands) {
+    try {
+      await client.sendWithPromise(cmd, {}, 8000);
+      addLog("INFO", "task", `[${token.name}] ${cmd}: OK`, { taskId: task.id });
+      await logToDb(task.id, token.name, cmd, "success");
+    } catch (err) {
+      const msg = err.message || "未知错误";
+      if (isSignupSkipMessage(msg)) {
+        addLog("INFO", "task", `[${token.name}] ${cmd}: ${msg}（跳过）`, {
+          taskId: task.id,
+        });
+        await logToDb(task.id, token.name, cmd, "skipped", msg);
+      } else {
+        addLog("ERROR", "task", `[${token.name}] ${cmd}: ${msg}`, {
+          taskId: task.id,
+        });
+        await logToDb(task.id, token.name, cmd, "error", msg);
+      }
+    }
+    await sleep(500);
+  }
+  return { skipped: false };
+}
+
 // ==================== 任务执行引擎 ====================
 async function executeTask(task) {
   addLog("INFO", "task", `开始执行任务: ${task.name}`, { taskId: task.id });
@@ -207,29 +290,36 @@ async function executeTask(task) {
   }
 
   // 收集所有需要执行的命令（去重）
+  // 报名类命令需要先校验职位，单独收集
   const allCommands = [];
+  const leaderCommands = [];
   const seenCmds = new Set();
+  const seenLeaderCmds = new Set();
   for (const key of taskKeys) {
     const taskDef = TASK_DEFINITIONS[key];
     if (!taskDef) {
       addLog("WARN", "task", `未知任务类型: ${key}，跳过`, { taskId: task.id });
       continue;
     }
+    const bucket = taskDef.requireLeader ? leaderCommands : allCommands;
+    const seen = taskDef.requireLeader ? seenLeaderCmds : seenCmds;
     for (const cmd of taskDef.commands) {
       const cmdKey = cmd.cmd + JSON.stringify(cmd.params);
-      if (!seenCmds.has(cmdKey)) {
-        seenCmds.add(cmdKey);
-        allCommands.push(cmd);
+      if (!seen.has(cmdKey)) {
+        seen.add(cmdKey);
+        bucket.push(cmd);
       }
     }
   }
-  if (allCommands.length === 0) {
+  if (allCommands.length === 0 && leaderCommands.length === 0) {
     addLog("ERROR", "task", "没有有效的命令可执行", { taskId: task.id });
     return;
   }
 
   const allTokens = await loadTokens();
-  const targetTokens = allTokens.filter((t) => tokenIds.includes(t.id));
+  const targetTokens = allTokens.filter(
+    (t) => tokenIds.includes(t.id) || tokenIds.includes(String(t.roleid)),
+  );
   if (targetTokens.length === 0) {
     addLog("WARN", "task", "没有找到匹配的tokens", { taskId: task.id });
     return;
@@ -238,6 +328,9 @@ async function executeTask(task) {
   addLog("INFO", "task", `将执行于 ${targetTokens.length} 个角色`, {
     taskId: task.id,
   });
+
+  // 报名类任务被跳过的账号，循环结束后汇总成一条日志，避免刷屏
+  const signupSkips = [];
 
   for (const token of targetTokens) {
     let tokenData;
@@ -281,9 +374,12 @@ async function executeTask(task) {
     const client = new GameClient(tokenData, wsUrl);
 
     try {
+      addLog("INFO", "task", `[${token.name}] 🔗 正在连接 ${wsUrl.split("?")[0]} (token roleId=${token.roleid})`);
       await client.connect(15000);
+      addLog("INFO", "task", `[${token.name}] ✅ 连接成功！`);
+      let roleInfo = null;
       try {
-        await client.sendWithPromise("role_getroleinfo", {}, 8000);
+        roleInfo = await client.sendWithPromise("role_getroleinfo", {}, 8000);
         await sleep(500);
       } catch (e) {
         addLog("WARN", "task", `获取角色信息失败 (${token.name})`, {
@@ -291,23 +387,40 @@ async function executeTask(task) {
         });
       }
 
-      const cmdResults = await client.executeBatch(allCommands, 800);
+      // 报名类任务：先校验团长/副团长职位
+      if (leaderCommands.length > 0) {
+        const signupResult = await runLeaderSignupCommands(
+          client,
+          task,
+          token,
+          roleInfo,
+          leaderCommands,
+        );
+        if (signupResult?.skipped) {
+          signupSkips.push(`${token.name}(${signupResult.reason})`);
+        }
+      }
 
-      for (const r of cmdResults) {
-        const logLevel = r.success ? "INFO" : "ERROR";
-        addLog(
-          logLevel,
-          "task",
-          `[${token.name}] ${r.cmd}: ${r.success ? "OK" : r.error}`,
-          { taskId: task.id },
-        );
-        await logToDb(
-          task.id,
-          token.name,
-          r.cmd,
-          r.success ? "success" : "error",
-          r.success ? undefined : r.error,
-        );
+      // 常规任务
+      if (allCommands.length > 0) {
+        const cmdResults = await client.executeBatch(allCommands, 800);
+
+        for (const r of cmdResults) {
+          const logLevel = r.success ? "INFO" : "ERROR";
+          addLog(
+            logLevel,
+            "task",
+            `[${token.name}] ${r.cmd}: ${r.success ? "OK" : r.error}`,
+            { taskId: task.id },
+          );
+          await logToDb(
+            task.id,
+            token.name,
+            r.cmd,
+            r.success ? "success" : "error",
+            r.success ? undefined : r.error,
+          );
+        }
       }
     } catch (err) {
       addLog("ERROR", "task", `执行失败 (${token.name}): ${err.message}`, {
@@ -324,6 +437,21 @@ async function executeTask(task) {
       client.disconnect();
     }
     await sleep(2000);
+  }
+
+  if (signupSkips.length > 0) {
+    const detail = signupSkips.join("、");
+    addLog("INFO", "task", `跳过 ${signupSkips.length} 个账号的报名`, {
+      taskId: task.id,
+      detail,
+    });
+    await logToDb(
+      task.id,
+      "多个角色",
+      "报名",
+      "skipped",
+      `${signupSkips.length} 个账号非团长/副团长，已跳过: ${detail}`,
+    );
   }
 
   await supabase
@@ -450,6 +578,54 @@ app.get("/health", (req, res) => {
   });
 });
 
+// Debug endpoint: test WebSocket connectivity from this container
+app.get("/api/debug/ws-test", async (req, res) => {
+  const { WebSocket } = await import("ws");
+  const dns = await import("dns");
+  const target = "xxz-xyzw.hortorgames.com";
+  const result = { target, dns: null, tcpTest: null, wsTest: null };
+
+  // 1. DNS resolve
+  try {
+    const addrs = await new Promise((resolve, reject) =>
+      dns.resolve4(target, (err, a) => (err ? reject(err) : resolve(a))),
+    );
+    result.dns = { ok: true, addresses: addrs };
+  } catch (e) {
+    result.dns = { ok: false, error: e.message };
+  }
+
+  // 2. Try WebSocket connect (5s timeout)
+  const start = Date.now();
+  try {
+    await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`wss://${target}/agent?p=test&e=x&lang=chinese`);
+      const timer = setTimeout(() => {
+        ws.terminate();
+        reject(new Error("connect timeout (5s)"));
+      }, 5000);
+      ws.on("open", () => {
+        clearTimeout(timer);
+        ws.close();
+        resolve();
+      });
+      ws.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      ws.on("close", (code, reason) => {
+        clearTimeout(timer);
+        reject(new Error(`closed before open: code=${code} reason=${reason.toString()}`));
+      });
+    });
+    result.wsTest = { ok: true, ms: Date.now() - start };
+  } catch (e) {
+    result.wsTest = { ok: false, ms: Date.now() - start, error: e.message };
+  }
+
+  res.json(result);
+});
+
 // Every API route uses the same credentials; /health remains public.
 app.use("/api", createApiKeyMiddleware());
 
@@ -471,7 +647,8 @@ app.post("/api/tokens", async (req, res) => {
   res.json(data);
 });
 
-// 批量同步：先删同 roleid 再插入（不需要唯一约束）
+// 批量同步：按 roleid 就地更新，保留原有 id
+// 不能"先删后插"：每次重建会换新 id，导致 cron_tasks.selected_tokens 里的旧 id 全部失效
 app.post("/api/tokens/sync", async (req, res) => {
   const tokens = req.body;
   if (!Array.isArray(tokens)) {
@@ -479,19 +656,40 @@ app.post("/api/tokens/sync", async (req, res) => {
   }
   if (tokens.length === 0) return res.json({ synced: 0, tokens: [] });
 
-  // 提取 roleid 列表，先删除已存在的
-  const roleIds = tokens.map((t) => t.roleid).filter(Boolean);
-  if (roleIds.length > 0) {
-    await supabase.from("tokens").delete().in("roleid", roleIds);
+  const { data: existing, error: fetchError } = await supabase
+    .from("tokens")
+    .select("id, roleid");
+  if (fetchError) return res.status(500).json({ error: fetchError.message });
+
+  const roleIdToId = new Map(
+    (existing || []).map((t) => [String(t.roleid), t.id]),
+  );
+
+  const saved = [];
+  for (const token of tokens) {
+    const existingId = roleIdToId.get(String(token.roleid));
+    if (existingId) {
+      const { data, error } = await supabase
+        .from("tokens")
+        .update(token)
+        .eq("id", existingId)
+        .select();
+      if (error) return res.status(400).json({ error: error.message });
+      if (data) saved.push(...data);
+    } else {
+      const { data, error } = await supabase
+        .from("tokens")
+        .insert(token)
+        .select();
+      if (error) return res.status(400).json({ error: error.message });
+      if (data) {
+        saved.push(...data);
+        roleIdToId.set(String(token.roleid), data[0]?.id);
+      }
+    }
   }
 
-  // 再插入所有
-  const { data, error } = await supabase
-    .from("tokens")
-    .insert(tokens)
-    .select();
-  if (error) return res.status(400).json({ error: error.message });
-  res.json({ synced: data.length, tokens: data });
+  res.json({ synced: saved.length, tokens: saved });
 });
 
 app.delete("/api/tokens/:id", async (req, res) => {

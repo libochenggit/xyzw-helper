@@ -109,6 +109,10 @@ const RESP_MAP = {
   bosstower_startboxresp: "bosstower_startbox",
   legion_getinforesp: "legion_getinfo",
   legion_signinresp: "legion_signin",
+  // 俱乐部活动报名（营地 / 盐场 / 蟠桃）
+  legionmatch_signupresp: "legionmatch_signup",
+  legion_signupresp: "legion_signup",
+  legion_payloadsignupresp: "legion_payloadsignup",
   mail_claimallattachmentresp: "mail_claimallattachment",
   presetteam_getinforesp: "presetteam_getinfo",
   artifact_lotteryresp: "artifact_lottery",
@@ -166,17 +170,17 @@ class GameClient {
   connect(timeoutMs = 15000) {
     this.disconnect();
     return new Promise((resolve, reject) => {
-      this.log("连接中:", this._wsUrl.split("?")[0]);
+      this.log("🔗 connect() →", this._wsUrl.split("?")[0], "token roleId:", this.token?.roleId);
 
       let socket;
       try {
         socket = new WebSocket(this._wsUrl);
       } catch (err) {
+        this.log("❌ WS constructor 抛异常:", err?.message, err?.stack);
         reject(err);
         return;
       }
       this.ws = socket;
-      // Each new transport starts a fresh server-side sequence space.
       this.seq = 0;
       this.ack = 0;
       socket.binaryType = "arraybuffer";
@@ -198,6 +202,7 @@ class GameClient {
       if (timeoutMs) {
         timer = setTimeout(() => {
           if (this.ws !== socket || this.connectionTimer !== timer) return;
+          this.log("⚠️ 连接超时（", timeoutMs, "ms）");
           finish(new Error("连接超时"));
           this.disconnect();
         }, timeoutMs);
@@ -207,7 +212,7 @@ class GameClient {
       socket.on("open", () => {
         if (this.ws !== socket) return;
         this.connected = true;
-        this.log("连接成功");
+        this.log("✅ WebSocket open 事件 — 连接成功！");
         finish();
         this._startHeartbeat();
       });
@@ -218,18 +223,19 @@ class GameClient {
       });
 
       socket.on("close", (code, reason) => {
-        finish(new Error("连接在建立前已关闭"));
+        const reasonStr = reason?.toString?.() || "(empty)";
+        this.log(`🔌 close event → code=${code} reason="${reasonStr}"`);
+        finish(new Error(`连接在建立前已关闭 code=${code} reason=${reasonStr}`));
         if (this.ws !== socket) return;
         this.ws = null;
         this.connected = false;
         this._stopHeartbeat();
-        this.log("连接关闭:", code, reason.toString());
         this._rejectPendingRequests();
       });
 
       socket.on("error", (err) => {
-        if (this.ws !== socket) return;
-        this.log("错误:", err.message);
+        this.log("❌ error event → message:", err?.message);
+        if (err?.stack) this.log("  stack top:", err.stack.split("\n").slice(0, 3).join(" | "));
         if (!this.connected) finish(err);
       });
     });
