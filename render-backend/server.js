@@ -1,3 +1,6 @@
+// ============ 统一时区：Asia/Shanghai ============
+process.env.TZ = "Asia/Shanghai";
+
 import process from "node:process";
 import { createClient } from "@supabase/supabase-js";
 import cors from "cors";
