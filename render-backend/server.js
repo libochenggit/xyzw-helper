@@ -333,50 +333,9 @@ async function executeTask(task) {
   const signupSkips = [];
 
   for (const token of targetTokens) {
-    let tokenData;
-    let wsUrl = token.ws_url;
     try {
-      if (
-        typeof token.token === "string" &&
-        (token.token.startsWith("{") || token.token.startsWith("["))
-      ) {
-        // 模式 A：token 列存的是完整 JSON（后端旧格式）
-        tokenData = JSON.parse(token.token);
-      } else {
-        // 模式 B：token 列存的是纯 roleToken 字符串（前端常用格式）
-        // 同时兼容 Supabase 可能的字段名变体（roleid / roleId / role_id）
-        const roleId = token.roleid ?? token.roleId ?? token.role_id;
-        const sessId = token.sessid ?? token.sessId ?? token.sess_id;
-        const connId = token.connid ?? token.connId ?? token.conn_id;
-        const isRestore = token.isrestore ?? token.isRestore ?? false;
-        tokenData = {
-          roleToken: token.token,
-          roleId,
-          sessId,
-          connId,
-          isRestore,
-        };
-
-        // 若没有自定义 ws_url，构造与前端完全一致的连接地址
-        // （直接 encode roleToken 纯字符串，不走 JSON.stringify 包装）
-        if (!wsUrl && typeof token.token === "string") {
-          wsUrl = `wss://xxz-xyzw.hortorgames.com/agent?p=${encodeURIComponent(token.token)}&e=x&lang=chinese`;
-        }
-      }
-    } catch (err) {
-      addLog("ERROR", "task", `Token解析失败: ${token.name}`, {
-        error: err.message,
-      });
-      continue;
-    }
-
-    tokenData.name = token.name;
-    const client = new GameClient(tokenData, wsUrl);
-
-    try {
-      addLog("INFO", "task", `[${token.name}] 🔗 正在连接 ${wsUrl.split("?")[0]} (token roleId=${token.roleid})`);
-      await client.connect(15000);
-      addLog("INFO", "task", `[${token.name}] ✅ 连接成功！`);
+      // ✅ 复用长连接池（第一次可能新建，后续直接复用）
+      const client = await ensureWs(token);
       let roleInfo = null;
       try {
         roleInfo = await client.sendWithPromise("role_getroleinfo", {}, 8000);
@@ -433,10 +392,9 @@ async function executeTask(task) {
         "error",
         err.message,
       );
-    } finally {
-      client.disconnect();
     }
-    await sleep(2000);
+    // ⚠️ 不再 disconnect！保持长连接，下次 cron 直接复用
+    await sleep(1500);
   }
 
   if (signupSkips.length > 0) {
@@ -477,6 +435,166 @@ async function logToDb(taskId, tokenName, taskType, status, message) {
 
 // ==================== 定时任务调度 ====================
 const cronJobs = new Map();
+
+// ==================== 长连接池 ====================
+// key = token.id (Supabase UUID) 或 token.roleid；value = GameClient
+const wsPool = new Map();
+const WS_RECONNECT_DELAY = 10_000; // 断线重连延迟 10s
+
+/**
+ * 用 BIN 凭据向游戏服务器换 token（等价于前端 transformToken）
+ * POST https://xxz-xyzw.hortorgames.com/login/authuser → BON 响应 → 新 token JSON
+ * @param {string} binBase64 - base64 编码的 BIN bytes
+ * @returns {Promise<string>} 新 token JSON（包含 roleToken/roleId/sessId/connId/isRestore）
+ */
+async function refreshTokenFromBin(binBase64) {
+  const binBytes = Buffer.from(binBase64, "base64");
+  const res = await fetch("https://xxz-xyzw.hortorgames.com/login/authuser?_seq=1", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      referrerPolicy: "no-referrer",
+    },
+    body: binBytes,
+  });
+  if (!res.ok) throw new Error(`authuser HTTP ${res.status}`);
+  const arrBuf = await res.arrayBuffer();
+  const { g_utils } = await import("./lib/bonProtocol.js");
+  const msg = g_utils.parse(new Uint8Array(arrBuf));
+  const data = msg.getData();
+  const now = Date.now();
+  const sessId = now * 100 + Math.floor(Math.random() * 100);
+  const connId = now + Math.floor(Math.random() * 10);
+  return JSON.stringify({ ...data, sessId, connId, isRestore: 0 });
+}
+
+/**
+ * 判断一个连接是否因 token 过期失效
+ * 游戏服务器会先发 _sys/fatal {error:"token expired"} 然后 close code=1006
+ */
+function isTokenExpiredError(errMsg) {
+  if (!errMsg) return false;
+  const lower = String(errMsg).toLowerCase();
+  return lower.includes("token expired") || lower.includes("fatal");
+}
+
+async function ensureWs(token) {
+  /**
+   * 获取一个 token 对应的 GameClient：
+   * - 如果 wsPool 里有且已连接 → 直接复用
+   * - 如果有但断了 → 重连
+   * - 如果没有 → 新建并连接
+   * 返回 GameClient（已连接成功）。失败时 throw。
+   */
+  const poolKey = token.id || String(token.roleid);
+  let client = wsPool.get(poolKey);
+
+  if (client?.connected && client.ws?.readyState === 1) {
+    return client; // ✅ 复用已有长连接
+  }
+
+  // 构造 tokenData + wsUrl（与 executeTask 完全一致）
+  let tokenData, wsUrl = token.ws_url;
+  try {
+    if (
+      typeof token.token === "string" &&
+      (token.token.startsWith("{") || token.token.startsWith("["))
+    ) {
+      tokenData = JSON.parse(token.token);
+    } else {
+      const roleId = token.roleid ?? token.roleId;
+      tokenData = { roleToken: token.token, roleId };
+    }
+    if (!wsUrl && typeof token.token === "string") {
+      wsUrl = `wss://xxz-xyzw.hortorgames.com/agent?p=${encodeURIComponent(token.token)}&e=x&lang=chinese`;
+    }
+  } catch (e) {
+    addLog("ERROR", "ws", `Token解析失败: ${token?.name}`, { error: e.message });
+    throw e;
+  }
+
+  tokenData.name = token.name;
+
+  // 清理旧连接（如果有）
+  if (client) {
+    try { client.disconnect(); } catch {}
+  }
+
+  const { GameClient } = await import("./lib/gameClient.js");
+  client = new GameClient(tokenData, wsUrl);
+
+  // 监听断线自动重连（长连接保活的关键）
+  client.ws?.on("close", async () => {
+    addLog("WARN", "ws", `[${token.name}] 长连接断开，${WS_RECONNECT_DELAY / 1000}s 后重连`);
+    wsPool.delete(poolKey);
+    setTimeout(async () => {
+      try {
+        // 先检查是不是 token 过期 → 如果是，用 bin_credential 自动换！
+        const { data: freshT } = await supabase
+          .from("tokens")
+          .select("*")
+          .eq("id", poolKey)
+          .limit(1);
+        if (freshT?.[0]?.bin_credential) {
+          addLog("INFO", "ws", `[${token.name}] 尝试用 BIN 凭据刷新 token...`);
+          try {
+            const newTokenJson = await refreshTokenFromBin(freshT[0].bin_credential);
+            addLog("INFO", "ws", `[${token.name}] ✅ 新 token 已获取`);
+            // 更新 Supabase
+            const { error: upErr } = await supabase
+              .from("tokens")
+              .update({ token: newTokenJson })
+              .eq("id", poolKey);
+            if (upErr) addLog("WARN", "ws", `[${token.name}] 更新 Supabase token 失败: ${upErr.message}`);
+            // 用新 token 重连
+            await ensureWs({ ...freshT[0], token: newTokenJson });
+            addLog("INFO", "ws", `[${token.name}] 🔄 用新 token 重连成功 ✅`);
+            return;
+          } catch (refreshErr) {
+            addLog("WARN", "ws", `[${token.name}] BIN 刷新失败: ${refreshErr.message}，尝试原 token 重连`);
+          }
+        }
+        await ensureWs(token);
+        addLog("INFO", "ws", `[${token.name}] 重连成功 ✅`);
+      } catch (e) {
+        addLog("ERROR", "ws", `[${token.name}] 重连失败: ${e.message}`);
+      }
+    }, WS_RECONNECT_DELAY);
+  });
+
+  await client.connect(15000);
+  wsPool.set(poolKey, client);
+  return client;
+}
+
+async function preConnectAllTokens() {
+  /** 启动时预连所有 enabled token，建立长连接池 */
+  addLog("INFO", "ws", "开始预连接所有 token 长连接...");
+  try {
+    const { data: tokens } = await supabase
+      .from("tokens")
+      .select("*")
+      .eq("enabled", true);
+    if (!tokens?.length) {
+      addLog("WARN", "ws", "没有 enabled 的 tokens，跳过预连接");
+      return;
+    }
+    let ok = 0, fail = 0;
+    for (const t of tokens) {
+      try {
+        await ensureWs(t);
+        ok++;
+      } catch (e) {
+        fail++;
+        addLog("WARN", "ws", `预连接失败 [${t.name}]: ${e.message}`);
+      }
+      await new Promise((r) => setTimeout(r, 300)); // 稍微错开
+    }
+    addLog("INFO", "ws", `预连接完成: ${ok} 成功, ${fail} 失败`);
+  } catch (e) {
+    addLog("ERROR", "ws", `预连接异常: ${e.message}`);
+  }
+}
 
 async function registerAllCrons() {
   for (const job of cronJobs.values()) job.stop();
@@ -530,6 +648,37 @@ async function init() {
   addLog("INFO", "server", `Supabase: ${process.env.SUPABASE_URL}`);
 
   await registerAllCrons();
+
+  // 启动长连接池（后台异步，不阻塞服务启动）
+  preConnectAllTokens().catch((e) =>
+    addLog("ERROR", "server", `预连接异常: ${e.message}`),
+  );
+
+  // 每 5 分钟巡检 wsPool，断开的尝试重连
+  setInterval(async () => {
+    let broken = 0, fixed = 0;
+    for (const [key, client] of wsPool) {
+      if (!client.connected || client.ws?.readyState !== 1) {
+        broken++;
+        try {
+          // 从 Supabase 拉最新 token 重试
+          const { data: ts } = await supabase
+            .from("tokens")
+            .select("*")
+            .or(`id.eq.${key},roleid.eq.${key}`)
+            .limit(1);
+          if (ts?.length) {
+            wsPool.delete(key);
+            await ensureWs(ts[0]);
+            fixed++;
+          }
+        } catch {}
+      }
+    }
+    if (broken > 0) {
+      addLog("INFO", "ws", `wsPool 巡检: ${broken} 断开, ${fixed} 重连成功 (当前 ${wsPool.size})`);
+    }
+  }, 5 * 60 * 1000);
 
   // 每天中午12点清理前一天的任务日志
   cron.schedule(

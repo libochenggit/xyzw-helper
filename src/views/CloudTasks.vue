@@ -238,6 +238,7 @@ import { NButton, NIcon, NModal, NForm, NFormItem, NInput, NSelect, NSwitch, NTa
 import { SyncOutline, RefreshOutline, Add } from "@vicons/ionicons5";
 import { NDataTable } from "naive-ui";
 import { useTokenStore } from "@/stores/tokenStore";
+import useIndexedDB from "@/hooks/useIndexedDB";
 import { availableTasks } from "@/utils/batch/constants";
 import {
   syncTokensToCloud,
@@ -543,7 +544,26 @@ async function handleSyncTokens() {
   }
   syncingTokens.value = true;
   try {
-    const result = await syncTokensToCloud(tokenStore.gameTokens);
+    // 从 IndexedDB 取 BIN 凭据（只有 bin/wxQrcode/mobile 导入的才有）
+    let binMap = null;
+    try {
+      const { getArrayBuffer } = useIndexedDB();
+      binMap = {};
+      for (const t of tokenStore.gameTokens) {
+        if (t.id && (t.importMethod === "bin" || t.importMethod === "wxQrcode" || t.importMethod === "mobile")) {
+          const buf = await getArrayBuffer(t.id);
+          if (buf) binMap[t.id] = buf;
+        }
+      }
+      const binCount = Object.keys(binMap).length;
+      if (binCount > 0) console.log("[sync] 加载了", binCount, "个 BIN 凭据");
+      else binMap = null;
+    } catch (e) {
+      console.warn("[sync] 取 IndexedDB BIN 失败:", e.message);
+      binMap = null;
+    }
+
+    const result = await syncTokensToCloud(tokenStore.gameTokens, binMap);
     message.success(`已同步 ${result.synced} 个 token 到云端 ✅`);
   } catch (e) {
     message.error(`同步失败: ${e.message}`);

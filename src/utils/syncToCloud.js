@@ -15,9 +15,10 @@ export const API_KEY = import.meta.env.VITE_API_KEY || "lbcabc123xyz789";
  *   - useTokenStore: gameTokens 是 TokenData[] 数组
  *   - localTokenStore: gameTokens 是 { roleId: token } 对象
  * @param {Array|Object} gameTokens
+ * @param {Object} [binMap] - 可选: { [tokenId]: ArrayBuffer } BIN 凭据映射
  * @returns {Array} Supabase tokens 表的行数组
  */
-export function convertToSupabaseTokens(gameTokens) {
+export function convertToSupabaseTokens(gameTokens, binMap = null) {
   if (!gameTokens) {
     console.warn("[sync] gameTokens 为空:", gameTokens);
     return [];
@@ -41,19 +42,37 @@ export function convertToSupabaseTokens(gameTokens) {
 
   const result = list
     .filter((t) => t) // 过滤空值
-    .map((t) => ({
-      roleid: String(t.roleId ?? t.roleid ?? t.id ?? ""),
-      name: t.roleName || t.name || String(t.roleId ?? ""),
-      // token 字段可能是 roleToken、token、或者嵌套在 base64/dataURL 里
-      token: t.token || t.roleToken || t.gameToken || t.base64Token || "",
-      ws_url: t.wsUrl || null,
-      enabled: true,
-      // 注意：Supabase tokens 表只有 roleid/name/token/ws_url/enabled/id/created_at
-      // 没有 server、remark 等列，加了会报错
-    }))
+    .map((t) => {
+      const row = {
+        roleid: String(t.roleId ?? t.roleid ?? t.id ?? ""),
+        name: t.roleName || t.name || String(t.roleId ?? ""),
+        // token 字段可能是 roleToken、token、或者嵌套在 base64/dataURL 里
+        token: t.token || t.roleToken || t.gameToken || t.base64Token || "",
+        ws_url: t.wsUrl || null,
+        enabled: true,
+        // 新字段：如果有 BIN 凭据，一起同步（base64 编码）
+        import_method: t.importMethod || null,
+      };
+
+      // 从 binMap 取 BIN bytes → base64
+      if (binMap) {
+        const binBuf = binMap[t.id];
+        if (binBuf instanceof ArrayBuffer || binBuf instanceof Uint8Array) {
+          const bytes = binBuf instanceof ArrayBuffer ? new Uint8Array(binBuf) : binBuf;
+          // ArrayBuffer → base64
+          let binary = "";
+          for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
+          row.bin_credential = btoa(binary);
+        }
+      }
+
+      return row;
+    })
     .filter((t) => t.roleid && t.token); // 必须有 roleid 和 token
 
   console.log("[sync] 转换后可同步数量:", result.length);
+  const hasBin = result.filter((t) => t.bin_credential).length;
+  if (hasBin > 0) console.log("[sync] 其中", hasBin, "个带 BIN 凭据");
   if (result.length === 0 && list.length > 0) {
     console.warn("[sync] 没有可同步的 token！检查每个 token 的 roleId 和 token 字段。");
     console.warn("[sync] token 里字段名可能是:", Object.keys(list[0] || {}));
@@ -64,11 +83,12 @@ export function convertToSupabaseTokens(gameTokens) {
 
 /**
  * 同步所有本地 token 到云端（覆盖式 upsert）
- * @param {Object} gameTokens - localTokenStore.gameTokens
+ * @param {Object} gameTokens - tokenStore.gameTokens（Array of TokenData）
+ * @param {Object} [binMap] - { [tokenId]: ArrayBuffer } 从 IndexedDB 取的 BIN 凭据
  * @returns {Promise<{synced: number}>}
  */
-export async function syncTokensToCloud(gameTokens) {
-  const tokens = convertToSupabaseTokens(gameTokens);
+export async function syncTokensToCloud(gameTokens, binMap = null) {
+  const tokens = convertToSupabaseTokens(gameTokens, binMap);
   if (tokens.length === 0) {
     return { synced: 0, message: "没有 token 需要同步" };
   }
