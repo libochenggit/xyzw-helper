@@ -238,7 +238,6 @@ import { NButton, NIcon, NModal, NForm, NFormItem, NInput, NSelect, NSwitch, NTa
 import { SyncOutline, RefreshOutline, Add } from "@vicons/ionicons5";
 import { NDataTable } from "naive-ui";
 import { useTokenStore } from "@/stores/tokenStore";
-import useIndexedDB from "@/hooks/useIndexedDB";
 import { availableTasks } from "@/utils/batch/constants";
 import {
   syncTokensToCloud,
@@ -544,22 +543,50 @@ async function handleSyncTokens() {
   }
   syncingTokens.value = true;
   try {
-    // 从 IndexedDB 取 BIN 凭据（只有 bin/wxQrcode/mobile 导入的才有）
+    // ========== 调试：先看 tokenStore 里到底有什么 ==========
+    console.log("=== tokenStore.gameTokens 完整 dump ===");
+    for (const t of tokenStore.gameTokens) {
+      console.log(`\n--- ${t.name} ---`);
+      console.log("  id:", t.id);
+      console.log("  roleId:", t.roleId);
+      console.log("  importMethod:", t.importMethod, "(type:", typeof t.importMethod, ")");
+      console.log("  所有 keys:", Object.keys(t).join(", "));
+    }
+
+    // ========== 调试：看 IndexedDB ==========
     let binMap = null;
     try {
-      const { getArrayBuffer } = useIndexedDB();
+      const { useIndexedDB } = await import("@/hooks/useIndexedDB.ts");
+      const { getArrayBuffer, getAllKeys } = useIndexedDB();
+      await new Promise(r => setTimeout(r, 300)); // 等 initDB
+      
+      const allKeys = await getAllKeys();
+      console.log("\n=== IndexedDB 'xyzw' -> tokens store 所有 keys ===");
+      console.log(allKeys);
+      
       binMap = {};
       for (const t of tokenStore.gameTokens) {
-        if (t.id && (t.importMethod === "bin" || t.importMethod === "wxQrcode" || t.importMethod === "mobile")) {
-          const buf = await getArrayBuffer(t.id);
-          if (buf) binMap[t.id] = buf;
+        if (!t.id) {
+          console.warn(`  ⚠️ token ${t.name} 没有 id 字段！`);
+          continue;
+        }
+        const buf = await getArrayBuffer(t.id);
+        if (buf) {
+          binMap[t.id] = buf;
+          console.log(`  ✅ 找到 BIN: ${t.name} (id=${t.id}, size=${buf.byteLength} bytes)`);
+        } else {
+          console.log(`  ❌ IndexedDB 没有 id=${t.id} 的数据`);
         }
       }
       const binCount = Object.keys(binMap).length;
-      if (binCount > 0) console.log("[sync] 加载了", binCount, "个 BIN 凭据");
-      else binMap = null;
+      if (binCount === 0) {
+        console.warn("\n⚠️ 没有拿到任何 BIN 凭据！binMap 是空的");
+        binMap = null;
+      } else {
+        console.log(`\n✅ 共加载 ${binCount} 个 BIN 凭据`);
+      }
     } catch (e) {
-      console.warn("[sync] 取 IndexedDB BIN 失败:", e.message);
+      console.warn("[sync] 取 IndexedDB BIN 失败:", e.message, e.stack);
       binMap = null;
     }
 
