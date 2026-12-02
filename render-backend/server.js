@@ -152,6 +152,60 @@ const TASK_DEFINITIONS = {
       { cmd: "legacy_claimhangup", params: {} },
     ],
   },
+
+  // ============== 核心定时任务（之前缺失的） ==============
+  resetBottles: {
+    name: "重置罐子",
+    commands: [
+      { cmd: "bottlehelper_stop", params: {} },
+      { cmd: "bottlehelper_start", params: {} },
+    ],
+  },
+  fillHangup: {
+    name: "一键加钟（补挂机时间）",
+    // 循环发最多 10 次加钟命令（游戏服务器有上限，循环到服务器返回已满为止）
+    loop: true,
+    maxLoop: 10,
+    commands: [{ cmd: "system_mysharecallback", params: { isSkipShareCard: true, type: 2 } }],
+  },
+  topUpFish: {
+    name: "一键钓鱼补齐次数",
+    // 循环发 artifact_lottery，每次 10 连抽，最多 5 次（50 次上限）
+    loop: true,
+    maxLoop: 5,
+    commands: [{ cmd: "artifact_lottery", params: { lotteryNumber: 10, newFree: true, type: 1 } }],
+  },
+  topUpArena: {
+    name: "一键竞技场补齐次数",
+    commands: [
+      { cmd: "presetteam_getinfo", params: {} },
+      { cmd: "arena_startarea", params: {} },
+      { cmd: "arena_getareatarget", params: { refresh: true } },
+    ],
+  },
+  legionStoreBuyGoods: {
+    name: "军团商店买四圣碎片",
+    commands: [{ cmd: "legion_storebuygoods", params: { id: 6 } }],
+  },
+  bottleClaim: {
+    name: "领取罐子奖励",
+    commands: [{ cmd: "bottlehelper_claim", params: {} }],
+  },
+  claimAll: {
+    name: "一键领所有奖励",
+    commands: [
+      { cmd: "system_signinreward", params: {} },
+      { cmd: "system_claimhangupreward", params: {} },
+      { cmd: "bottlehelper_claim", params: {} },
+      { cmd: "task_claimdailyreward", params: { rewardId: 0 } },
+      { cmd: "task_claimdailypoint", params: { taskId: 1 } },
+      { cmd: "tower_getinfo", params: {} },
+      { cmd: "tower_claimreward", params: {} },
+      { cmd: "mail_claimallattachment", params: { category: 0 } },
+      { cmd: "legacy_getinfo", params: {} },
+      { cmd: "legacy_claimhangup", params: {} },
+    ],
+  },
 };
 
 // ==================== 日志存储 ====================
@@ -303,11 +357,20 @@ async function executeTask(task) {
     }
     const bucket = taskDef.requireLeader ? leaderCommands : allCommands;
     const seen = taskDef.requireLeader ? seenLeaderCmds : seenCmds;
-    for (const cmd of taskDef.commands) {
-      const cmdKey = cmd.cmd + JSON.stringify(cmd.params);
-      if (!seen.has(cmdKey)) {
-        seen.add(cmdKey);
-        bucket.push(cmd);
+    // 循环类任务：每个命令复制 maxLoop 次
+    if (taskDef.loop && taskDef.maxLoop > 1) {
+      for (let i = 0; i < taskDef.maxLoop; i++) {
+        for (const cmd of taskDef.commands) {
+          bucket.push({ ...cmd, _loopIndex: i + 1, _totalLoops: taskDef.maxLoop });
+        }
+      }
+    } else {
+      for (const cmd of taskDef.commands) {
+        const cmdKey = cmd.cmd + JSON.stringify(cmd.params);
+        if (!seen.has(cmdKey)) {
+          seen.add(cmdKey);
+          bucket.push(cmd);
+        }
       }
     }
   }
