@@ -626,6 +626,54 @@ app.get("/api/debug/ws-test", async (req, res) => {
   res.json(result);
 });
 
+// Debug endpoint: use REAL token from Supabase, full GameClient flow
+app.get("/api/debug/real-token", async (req, res) => {
+  const result = { steps: [] };
+  try {
+    result.steps.push({ step: "1.fetch_token", msg: "开始从 Supabase 拉 token" });
+    const { data: tokens, error } = await supabase
+      .from("tokens")
+      .select("*")
+      .eq("enabled", true)
+      .limit(1);
+    if (error) throw new Error(`Supabase error: ${error.message}`);
+    if (!tokens?.length) throw new Error("没有 enabled 的 token");
+    const t = tokens[0];
+    result.steps.push({ step: "1.fetch_token", ok: true, name: t.name, roleid: t.roleid });
+
+    // 构造 tokenData + wsUrl（与 executeTask 完全一致）
+    let tokenData, wsUrl = t.ws_url;
+    if (typeof t.token === "string" && (t.token.startsWith("{") || t.token.startsWith("["))) {
+      tokenData = JSON.parse(t.token);
+    } else {
+      const roleId = t.roleid ?? t.roleId;
+      tokenData = { roleToken: t.token, roleId, sessId: t.sessid, connId: t.connid, isRestore: t.isrestore ?? 0 };
+      if (!wsUrl) wsUrl = `wss://xxz-xyzw.hortorgames.com/agent?p=${encodeURIComponent(t.token)}&e=x&lang=chinese`;
+    }
+    tokenData.name = t.name;
+    result.steps.push({ step: "2.build_url", wsUrl: wsUrl?.split("?")[0], wsUrlFull: wsUrl?.substring(0, 100), tokenDataKeys: Object.keys(tokenData) });
+
+    const { GameClient } = await import("./lib/gameClient.js");
+    const client = new GameClient(tokenData, wsUrl);
+    result.steps.push({ step: "3.client_created" });
+
+    result.steps.push({ step: "4.connect_start", timeoutMs: 15000 });
+    const connectStart = Date.now();
+    await client.connect(15000);
+    result.steps.push({ step: "4.connect_ok", ms: Date.now() - connectStart });
+
+    const roleInfo = await client.sendWithPromise("role_getroleinfo", {}, 8000);
+    result.steps.push({ step: "5.role_info_ok", roleName: roleInfo?.roleName, level: roleInfo?.level });
+
+    client.disconnect();
+    result.steps.push({ step: "6.done", ok: true });
+    res.json(result);
+  } catch (e) {
+    result.steps.push({ step: "FAIL", error: e.message, stack: e.stack?.split("\n").slice(0, 5).join(" | ") });
+    res.status(500).json(result);
+  }
+});
+
 // Every API route uses the same credentials; /health remains public.
 app.use("/api", createApiKeyMiddleware());
 
