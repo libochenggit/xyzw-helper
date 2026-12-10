@@ -1,8 +1,8 @@
 name: Keep Railway Awake
 on:
   schedule:
-    # 每 5 分钟 ping 一次，防止 Railway Free 层休眠
-    - cron: "*/5 * * * *"
+    # 每 1 分钟 ping 一次，最小化 Railway Free 层休眠窗口
+    - cron: "* * * * *"
   workflow_dispatch:  # 也支持手动触发
 
 jobs:

@@ -10,6 +10,8 @@ import cors from "cors";
 import dotenv from "dotenv";
 import express from "express";
 import cron from "node-cron";
+import cronParser from "cron-parser";
+const parseCronExpr = cronParser.parseExpression || cronParser.CronExpressionParser?.parse || cronParser;
 import WebSocket from "ws";
 import { createApiKeyMiddleware } from "./lib/apiKeyAuth.js";
 import { GameClient } from "./lib/gameClient.js";
@@ -23,7 +25,14 @@ function sleep(ms) {
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+// Express 解析 JSON body, 强制 UTF-8 编码(防止 Railway/Linux 默认 locale 干扰)
+app.use(express.json({ limit: "2mb", type: ["application/json", "application/json; charset=utf-8"] }));
+
+// 全局响应头强制 UTF-8
+app.use((req, res, next) => {
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  next();
+});
 
 // ==================== Supabase 客户端 ====================
 // supabase-js 2.40+ 在 Node.js < 22 时要求显式传入 WebSocket 实现
@@ -209,6 +218,16 @@ const TASK_DEFINITIONS = {
       { cmd: "legacy_claimhangup", params: {} },
     ],
   },
+  // 竞技场自动抢分：动态任务，每次 gettarget 拿对手 ID 再开打
+  autoArena: {
+    name: "竞技场自动抢分",
+    handler: "autoArena",
+  },
+  // 扭蛋工坊：周二/四/六免费抽一次，累抽奖励自动领
+  gachaDaily: {
+    name: "扭蛋工坊免费抽",
+    handler: "gachaDaily",
+  },
 };
 
 // ==================== 日志存储 ====================
@@ -290,19 +309,19 @@ async function runLeaderSignupCommands(client, task, token, roleInfo, commands) 
     try {
       await client.sendWithPromise(cmd, {}, 8000);
       addLog("INFO", "task", `[${token.name}] ${cmd}: OK`, { taskId: task.id });
-      await logToDb(task.id, token.name, cmd, "success");
+      await logToDb(task.id, task.name, token.name, cmd, "success");
     } catch (err) {
       const msg = err.message || "未知错误";
       if (isSignupSkipMessage(msg)) {
         addLog("INFO", "task", `[${token.name}] ${cmd}: ${msg}（跳过）`, {
           taskId: task.id,
         });
-        await logToDb(task.id, token.name, cmd, "skipped", msg);
+        await logToDb(task.id, task.name, token.name, cmd, "skipped", msg);
       } else {
         addLog("ERROR", "task", `[${token.name}] ${cmd}: ${msg}`, {
           taskId: task.id,
         });
-        await logToDb(task.id, token.name, cmd, "error", msg);
+        await logToDb(task.id, task.name, token.name, cmd, "error", msg);
       }
     }
     await sleep(500);
@@ -311,8 +330,63 @@ async function runLeaderSignupCommands(client, task, token, roleInfo, commands) 
 }
 
 // ==================== 任务执行引擎 ====================
-async function executeTask(task) {
-  addLog("INFO", "task", `开始执行任务: ${task.name}`, { taskId: task.id });
+const COOLDOWN_MS = 5 * 60 * 1000; // 5 分钟冷却窗口
+
+async function executeTask(task, isManual = false) {
+  // ========== 全局执行锁:同一个 task 不能被 node-cron tick 和兜底巡检同时触发 ==========
+  const lockKey = String(task?.id);
+  if (lockKey && taskExecutionLocks.get(lockKey)) {
+    addLog(
+      "INFO",
+      "task",
+      `跳过 ${task?.name || lockKey}: 已有同任务在执行中(全局锁)`,
+      { taskId: task?.id },
+    );
+    return;
+  }
+  if (lockKey) taskExecutionLocks.set(lockKey, true);
+  // ========== 每次都从 DB 拉最新 task(闭包 task 可能是旧快照) ==========
+  let freshTask = task;
+  if (task?.id) {
+    const { data: latest } = await supabase
+      .from("cron_tasks")
+      .select("*")
+      .eq("id", task.id)
+      .single();
+    if (latest) freshTask = latest;
+  }
+
+  // ========== 冷却检查(手动触发绕过) ==========
+  if (!isManual && freshTask.last_run_at) {
+    const lastRun = new Date(freshTask.last_run_at).getTime();
+    const ago = Date.now() - lastRun;
+    if (ago < COOLDOWN_MS) {
+      const waitSec = Math.ceil((COOLDOWN_MS - ago) / 1000);
+      addLog(
+        "INFO",
+        "task",
+        `跳过 ${freshTask.name}: 上次执行在 ${Math.round(ago / 1000)}s 前，冷却剩 ${waitSec}s`,
+        { taskId: freshTask.id },
+      );
+      return;
+    }
+  }
+
+  // ========== 锁信号:开始前先写 last_run_at,防止并发 tick ==========
+  const nowIso = new Date().toISOString();
+  await supabase
+    .from("cron_tasks")
+    .update({ last_run_at: nowIso })
+    .eq("id", freshTask.id);
+
+  addLog(
+    "INFO",
+    "task",
+    `${isManual ? "手动触发" : "cron 触发"} → ${freshTask.name}`,
+    { taskId: freshTask.id },
+  );
+
+  task = freshTask;
 
   // 兼容旧字段 token_ids 和新字段 selected_tokens
   let tokenIds = task.selected_tokens || task.token_ids;
@@ -350,12 +424,18 @@ async function executeTask(task) {
   // 报名类命令需要先校验职位，单独收集
   const allCommands = [];
   const leaderCommands = [];
+  const dynamicHandlers = []; // handler 类型的动态任务（比如竞技场循环）
   const seenCmds = new Set();
   const seenLeaderCmds = new Set();
   for (const key of taskKeys) {
     const taskDef = TASK_DEFINITIONS[key];
     if (!taskDef) {
       addLog("WARN", "task", `未知任务类型: ${key}，跳过`, { taskId: task.id });
+      continue;
+    }
+    // handler 类型：不进 commands bucket，记到 dynamicHandlers
+    if (taskDef.handler) {
+      dynamicHandlers.push({ key, handler: taskDef.handler, name: taskDef.name });
       continue;
     }
     const bucket = taskDef.requireLeader ? leaderCommands : allCommands;
@@ -377,7 +457,7 @@ async function executeTask(task) {
       }
     }
   }
-  if (allCommands.length === 0 && leaderCommands.length === 0) {
+  if (allCommands.length === 0 && leaderCommands.length === 0 && dynamicHandlers.length === 0) {
     addLog("ERROR", "task", "没有有效的命令可执行", { taskId: task.id });
     return;
   }
@@ -395,7 +475,23 @@ async function executeTask(task) {
     taskId: task.id,
   });
 
-  // 报名类任务被跳过的账号，循环结束后汇总成一条日志，避免刷屏
+  // ========== WS 冲突保护:标记哪些 token 正在被后端使用 ==========
+  const runningRoleids = new Set(targetTokens.map((t) => String(t.roleid)));
+  const startedAt = Date.now();
+  for (const rid of runningRoleids) {
+    if (!backendRunningTokens.has(rid)) {
+      backendRunningTokens.set(rid, { taskIds: new Set(), startedAt });
+    }
+    backendRunningTokens.get(rid).taskIds.add(String(freshTask.id));
+  }
+  backendRunningTasks.set(String(freshTask.id), runningRoleids);
+  addLog("INFO", "ws-guard", `后端占用 ${runningRoleids.size} 个 token`, {
+    taskName: freshTask.name,
+    roleids: Array.from(runningRoleids),
+  });
+
+  try {
+  // 报名类任务被跳过的账号,循环结束后汇总成一条日志,避免刷屏
   const signupSkips = [];
 
   for (const token of targetTokens) {
@@ -453,10 +549,41 @@ async function executeTask(task) {
           );
           await logToDb(
             task.id,
+            task.name,
             token.name,
             r.cmd,
             r.success ? "success" : "error",
             r.success ? undefined : r.error,
+          );
+        }
+      }
+
+      // handler 类型动态任务（竞技场自动抢分、扭蛋工坊等）
+      for (const dh of dynamicHandlers) {
+        try {
+          if (dh.handler === "autoArena") {
+            await runAutoArena(client, token, roleInfo, task, dh);
+          } else if (dh.handler === "gachaDaily") {
+            await runGachaDaily(client, token, roleInfo, task, dh);
+          } else {
+            addLog("WARN", "task", `未知 handler: ${dh.handler}，跳过`, {
+              taskId: task.id,
+            });
+          }
+        } catch (he) {
+          addLog(
+            "ERROR",
+            "task",
+            `[${token.name}] ${dh.name} 异常: ${he.message}`,
+            { taskId: task.id },
+          );
+          await logToDb(
+            task.id,
+            task.name,
+            token.name,
+            dh.key,
+            "error",
+            he.message,
           );
         }
       }
@@ -466,6 +593,7 @@ async function executeTask(task) {
       });
       await logToDb(
         task.id,
+        task.name,
         token.name,
         taskKeys.join(","),
         "error",
@@ -488,6 +616,7 @@ async function executeTask(task) {
     });
     await logToDb(
       task.id,
+      task.name,
       "多个角色",
       "报名",
       "skipped",
@@ -500,12 +629,29 @@ async function executeTask(task) {
     .update({ last_run_at: new Date().toISOString() })
     .eq("id", task.id);
   addLog("INFO", "task", `任务完成: ${task.name}`, { taskId: task.id });
+  } finally {
+    // ========== 释放全局执行锁 ==========
+    if (lockKey) taskExecutionLocks.delete(lockKey);
+    // ========== WS 冲突保护:清理 running 标记 ==========
+    const taskIdStr = String(freshTask.id);
+    const roleids = backendRunningTasks.get(taskIdStr) || new Set();
+    for (const rid of roleids) {
+      const entry = backendRunningTokens.get(rid);
+      if (entry) {
+        entry.taskIds.delete(taskIdStr);
+        if (entry.taskIds.size === 0) backendRunningTokens.delete(rid);
+      }
+    }
+    backendRunningTasks.delete(taskIdStr);
+    addLog("INFO", "ws-guard", `释放 ${roleids.size} 个 token (任务结束)`);
+  }
 }
 
-async function logToDb(taskId, tokenName, taskType, status, message) {
+async function logToDb(taskId, taskName, tokenName, taskType, status, message) {
   try {
     await supabase.from("task_logs").insert({
       task_id: taskId,
+      task_name: taskName || null,
       token_name: tokenName,
       task_type: taskType,
       status,
@@ -516,8 +662,467 @@ async function logToDb(taskId, tokenName, taskType, status, message) {
   }
 }
 
+// ==================== 竞技场自动抢分(动态 handler) ====================
+/**
+ * 竞技场自动抢分：循环"获取对手 → 开打"直到门票耗尽
+ * 照搬前端 batcharenafight 逻辑，但后端是短连接，打完 disconnect 自动释放
+ */
+async function runAutoArena(client, token, roleInfo, task, dh) {
+  // 0️⃣ 加载历史学习到的错误码(幂等，只加载一次)
+  await loadLearnedCodes();
+
+  // 1️⃣ 查咸神门票 (itemId=1007)
+  let role = roleInfo?.role || roleInfo?.data?.role || roleInfo;
+  if (!role?.items?.[1007]) {
+    // roleInfo 可能没带 items，单独查一次
+    try {
+      const fresh = await client.sendWithPromise("role_getroleinfo", {}, 8000);
+      role = fresh?.role || fresh?.data?.role || fresh;
+    } catch {}
+  }
+  let ticketsLeft = Number(role?.items?.[1007]?.quantity || 0);
+  addLog("INFO", "task", `[${token.name}] 竞技场抢分启动，咸神门票: ${ticketsLeft}`, {
+    taskId: task.id,
+  });
+  if (ticketsLeft <= 0) {
+    addLog("INFO", "task", `[${token.name}] 无咸神门票，跳过竞技场`, { taskId: task.id });
+    return;
+  }
+
+  // 2️⃣ 获取 battleVersion（竞技场战斗必需参数）
+  let battleVersion = 0;
+  try {
+    const bv = await client.sendWithPromise("fight_startlevel", {}, 6000);
+    battleVersion = Number(bv?.battleData?.version || bv?.version || 0);
+    addLog("INFO", "task", `[${token.name}] battleVersion: ${battleVersion}`, {
+      taskId: task.id,
+    });
+    await sleep(300);
+  } catch (e) {
+    addLog("WARN", "task", `[${token.name}] 获取 battleVersion 失败: ${e.message}`, {
+      taskId: task.id,
+    });
+  }
+
+  // 3️⃣ 进入竞技场
+  try {
+    await client.sendWithPromise("arena_startarea", {}, 6000);
+    await sleep(500);
+  } catch (e) {
+    addLog("WARN", "task", `[${token.name}] 进入竞技场失败: ${e.message}`, {
+      taskId: task.id,
+    });
+    // 继续 try，有些情况下 startarea 报错但其实已在里面
+  }
+
+  // 3️⃣ 循环开打（安全上限 100 次防 infinite loop）
+  const SAFE_MAX = 100;
+  let fightsDone = 0;
+  let wins = 0;
+  let losses = 0;
+  let noTargetCnt = 0;
+  // === 限流保护：检测到限流时翻倍等待 ===
+  let currentDelay = 1200; // 基础间隔
+  const MAX_DELAY = 8000;
+  let consecutiveErrors = 0;
+
+  while (ticketsLeft > 0 && fightsDone < SAFE_MAX) {
+    // 3a. 获取对手列表
+    let targets;
+    try {
+      targets = await client.sendWithPromise("arena_getareatarget", { refresh: true }, 6000);
+    } catch (e) {
+      // 检测限流
+      if (isRateLimitError(e.message)) {
+        currentDelay = Math.min(currentDelay * 2, MAX_DELAY);
+        addLog("WARN", "task", `[${token.name}] ⛔ 触发限流，间隔调整为 ${currentDelay}ms`, {
+          taskId: task.id,
+        });
+        await sleep(currentDelay);
+        continue;
+      }
+      addLog("WARN", "task", `[${token.name}] 获取对手列表失败: ${e.message}`, {
+        taskId: task.id,
+      });
+      // 有些时候服务器会重置列表，多试一次不 refresh
+      try {
+        await sleep(1500);
+        targets = await client.sendWithPromise("arena_getareatarget", {}, 6000);
+      } catch (e2) {
+        addLog("WARN", "task", `[${token.name}] 重试仍然失败，结束本轮`, {
+          taskId: task.id,
+        });
+        break;
+      }
+    }
+
+    // 3b. 选对手：取列表第一个（游戏默认排的就是能打过的/战力最低的）
+    const targetId = pickArenaTargetId(targets);
+    if (!targetId) {
+      noTargetCnt++;
+      if (noTargetCnt >= 3) {
+        addLog("WARN", "task", `[${token.name}] 连续 3 次没找到对手，结束`, {
+          taskId: task.id,
+        });
+        break;
+      }
+      addLog("INFO", "task", `[${token.name}] 本轮无可用对手，刷新中... (${noTargetCnt}/3)`, {
+        taskId: task.id,
+      });
+      await sleep(2000);
+      continue;
+    }
+    noTargetCnt = 0;
+
+    // 3c. 开打（必须带 battleVersion）
+    fightsDone++;
+    let fightOk = false;
+    try {
+      const fightRes = await client.sendWithPromise(
+        "fight_startareaarena",
+        { targetId, battleVersion },
+        15000,
+      );
+
+      // === 检查服务器返回的错误码（关键！门票不足直接 break）===
+      const code =
+        fightRes?.code ||
+        fightRes?.errCode ||
+        fightRes?.errorCode ||
+        fightRes?.err_code;
+      const msg = JSON.stringify(fightRes || "");
+
+      // 门票不足
+      if (isTicketError(code, msg)) {
+        addLog(
+          "WARN",
+          "task",
+          `[${token.name}] 🚫 服务器报告门票不足 (code=${code})，停止竞技场`,
+          { taskId: task.id },
+        );
+        break;
+      }
+
+      // 限流
+      if (isRateLimitError(msg) || isRateLimitError(code)) {
+        currentDelay = Math.min(currentDelay * 2, MAX_DELAY);
+        addLog("WARN", "task", `[${token.name}] ⛔ 服务器限流 (code=${code})，间隔调整为 ${currentDelay}ms`, {
+          taskId: task.id,
+        });
+        fightsDone--; // 这次不算，也不扣门票
+        await sleep(currentDelay);
+        continue;
+      }
+
+      fightOk = true;
+      ticketsLeft--; // ✅ 只有真正开打了才扣门票
+      if (code === 0 || code === "0" || code === undefined || code === null) {
+        wins++;
+      } else {
+        losses++;
+        // === 未知错误码自动学习 ===
+        // 服务器返回了非零 code，但既不是门票也不是限流 —— 入库备查
+        classifyArenaErrorAsync(code, msg); // 不 await，后台异步写
+        addLog(
+          "INFO",
+          "task",
+          `[${token.name}] 🧠 新错误码 code=${code}，已自动学习入库`,
+          { taskId: task.id },
+        );
+      }
+      addLog("INFO", "task", `[${token.name}] ⚔️ 战斗 #${fightsDone} OK (剩门票:${ticketsLeft})`, {
+        taskId: task.id,
+      });
+      consecutiveErrors = 0;
+      // 成功了就慢慢恢复间隔（以防之前被限流拉长过）
+      if (currentDelay > 1200 && consecutiveErrors === 0) {
+        currentDelay = Math.max(1200, currentDelay - 200);
+      }
+    } catch (e) {
+      // 网络层/WS 层异常
+      if (isTicketError(null, e.message)) {
+        addLog(
+          "WARN",
+          "task",
+          `[${token.name}] 🚫 门票不足 (WS异常:${e.message})，停止`,
+          { taskId: task.id },
+        );
+        break;
+      }
+      if (isRateLimitError(e.message)) {
+        currentDelay = Math.min(currentDelay * 2, MAX_DELAY);
+        addLog("WARN", "task", `[${token.name}] ⛔ WS层限流 (${e.message})，间隔 → ${currentDelay}ms`, {
+          taskId: task.id,
+        });
+        fightsDone--;
+        await sleep(currentDelay);
+        continue;
+      }
+      // 其他异常（WS 断连等）
+      consecutiveErrors++;
+      if (consecutiveErrors >= 3) {
+        addLog("WARN", "task", `[${token.name}] 连续 3 次异常，结束本轮`, {
+          taskId: task.id,
+        });
+        break;
+      }
+      losses++;
+      // 异常时门票不一定扣了，保险起见用服务器真实值
+      addLog("WARN", "task", `[${token.name}] 战斗 #${fightsDone} 异常: ${e.message}`, {
+        taskId: task.id,
+      });
+    }
+
+    // 3d. 每 5 场同步一次门票数量 + 恢复速率
+    if (fightsDone % 5 === 0) {
+      try {
+        const freshRole = await client.sendWithPromise("role_getroleinfo", {}, 8000);
+        const freshR = freshRole?.role || freshRole?.data?.role;
+        if (freshR?.items?.[1007]) {
+          const serverTix = Number(freshR.items[1007].quantity || 0);
+          ticketsLeft = serverTix;
+          addLog("INFO", "task", `[${token.name}] 服务器门票同步: ${ticketsLeft}`, {
+            taskId: task.id,
+          });
+          if (ticketsLeft <= 0) {
+            addLog("INFO", "task", `[${token.name}] 服务器门票已耗尽，停止`, {
+              taskId: task.id,
+            });
+            break;
+          }
+        }
+      } catch {}
+      // 每 5 场同步成功后，慢慢恢复间隔
+      currentDelay = Math.max(1200, currentDelay - 300);
+    }
+
+    await sleep(currentDelay);
+  }
+
+  addLog(
+    "INFO",
+    "task",
+    `[${token.name}] 竞技场抢分完成：共打 ${fightsDone} 场 (胜:${wins}/负:${losses})，剩门票 ${ticketsLeft}`,
+    { taskId: task.id },
+  );
+  await logToDb(
+    task.id,
+    task.name,
+    token.name,
+    "arena_auto_fight",
+    fightsDone > 0 ? "success" : "skipped",
+    fightsDone > 0
+      ? `共战斗 ${fightsDone} 场 (胜:${wins}/负:${losses})`
+      : "无门票或无可用对手",
+  );
+}
+
+/**
+ * 从 arena_getareatarget 响应里选一个对手 ID
+ * 直接取列表第一个元素（游戏默认排的就是能打过的）
+ */
+function pickArenaTargetId(targets) {
+  if (!targets) return null;
+  if (Array.isArray(targets)) {
+    const c = targets[0];
+    return c?.roleId || c?.id || c?.targetId || null;
+  }
+  const c =
+    targets?.rankList?.[0] ||
+    targets?.roleList?.[0] ||
+    targets?.targets?.[0] ||
+    targets?.targetList?.[0] ||
+    targets?.list?.[0];
+  if (c) return c.roleId || c.id || c.targetId || null;
+  return targets?.roleId || targets?.id || targets?.targetId || null;
+}
+
+/**
+ * 门票不足检测
+ * 游戏服务器常见门票不足错误码:
+ *   200010 / 200020 / 200030 / 100030 / 480010 等
+ * 以及 message 里含"门票"、"次数"、"不足"、"已用完"等关键词
+ */
+// ========== 竞技场错误码自学习机制 ==========
+// 默认内置 + 运行时从 DB 加载 + 运行时遇到未知码自动入库
+const DEFAULT_TICKET_CODES = ["200010", "200020", "200030", "100030", "480010", "20001", "20002"];
+const TICKET_KEYWORDS = ["门票", "次数不足", "次数已用完", "次数用完", "无门票", "没有门票", "no ticket", "not enough"];
+const DEFAULT_RATELIMIT_CODES = ["120000", "120001", "120002", "429", "100099", "600001", "600002"];
+const RATELIMIT_KEYWORDS = [
+  "频繁", "过快", "限流", "太频繁", "操作过多",
+  "请稍后", "请稍后再试", "过于频繁", "spam", "rate limit", "too many",
+];
+
+const learnedTicketCodes = new Set();
+const learnedRateCodes = new Set();
+let learnedCodesLoaded = false;
+
+async function loadLearnedCodes() {
+  if (learnedCodesLoaded) return;
+  try {
+    const { data } = await supabase.from("arena_error_codes").select("*");
+    if (data) {
+      for (const row of data) {
+        const c = row.code?.toString();
+        if (!c) continue;
+        if (row.type === "ticket") learnedTicketCodes.add(c);
+        else if (row.type === "ratelimit") learnedRateCodes.add(c);
+      }
+    }
+    learnedCodesLoaded = true;
+  } catch { /* 表可能还没建，忽略 */ }
+}
+
+/** 把一个未知错误码存入 Supabase(下次自动生效) */
+async function learnArenaCode(code, msg, type) {
+  if (!code) return;
+  const c = code.toString();
+  const allTicket = [...DEFAULT_TICKET_CODES, ...learnedTicketCodes];
+  const allRate = [...DEFAULT_RATELIMIT_CODES, ...learnedRateCodes];
+  if (allTicket.includes(c) || allRate.includes(c)) return; // 已知，不学
+  try {
+    await supabase.from("arena_error_codes").upsert(
+      {
+        code: c,
+        type: type || "other",
+        last_seen: new Date().toISOString(),
+        sample_message: (msg || "").substring(0, 200),
+      },
+      { onConflict: "code" },
+    );
+    if (type === "ticket") learnedTicketCodes.add(c);
+    else if (type === "ratelimit") learnedRateCodes.add(c);
+    console.log(`[arena-learn] 新错误码 ${c} → type=${type}`);
+  } catch {}
+}
+
+/** 把一个错误码分类并自动学习(如果未知) */
+async function classifyArenaErrorAsync(code, msg) {
+  if (!code) return "unknown";
+  const c = code.toString();
+  if (isTicketError(c, msg)) {
+    await learnArenaCode(c, msg, "ticket");
+    return "ticket";
+  }
+  if (isRateLimitError(c)) {
+    await learnArenaCode(c, msg, "ratelimit");
+    return "ratelimit";
+  }
+  // 关键词没命中但 code 存在，标记为 other 入库备用
+  await learnArenaCode(c, msg, "other");
+  return "other";
+}
+
+/** 门票不足检测(默认 + 学习到的) */
+function isTicketError(code, msg) {
+  const msgStr = (msg || "").toString();
+  const codeStr = (code ?? "").toString();
+  const allCodes = [...DEFAULT_TICKET_CODES, ...learnedTicketCodes];
+  if (allCodes.some((c) => codeStr.includes(c))) return true;
+  return TICKET_KEYWORDS.some((k) => msgStr.includes(k));
+}
+
+/** 限流检测(默认 + 学习到的) */
+function isRateLimitError(codeOrMsg) {
+  if (!codeOrMsg) return false;
+  const str = codeOrMsg.toString();
+  const allCodes = [...DEFAULT_RATELIMIT_CODES, ...learnedRateCodes];
+  if (allCodes.some((c) => str.includes(c))) return true;
+  return RATELIMIT_KEYWORDS.some((k) => str.includes(k));
+}
+
+// ==================== 扭蛋工坊 (动态 handler) ====================
+const GACHA_ACTIVE_DAYS = [2, 4, 6]; // 周二、周四、周六 (北京时间)
+
+/** 获取北京时间的星期几 (0=周日 ... 6=周六) */
+function getBeijingDayOfWeek() {
+  // 用 UTC 时间 + 8 小时算北京时间的星期
+  const now = new Date();
+  const bjTime = new Date(now.getTime() + 8 * 60 * 60 * 1000);
+  return bjTime.getUTCDay();
+}
+
+async function runGachaDaily(client, token, roleInfo, task, dh) {
+  // 1️⃣ 判断是不是活动日(北京时间)
+  const dow = getBeijingDayOfWeek();
+  if (!GACHA_ACTIVE_DAYS.includes(dow)) {
+    const names = ["日", "一", "二", "三", "四", "五", "六"];
+    addLog("INFO", "task", `[${token.name}] 今天不是活动日(北京周${names[dow]})，跳过扭蛋`, {
+      taskId: task.id,
+    });
+    return;
+  }
+
+  addLog("INFO", "task", `[${token.name}] 🎰 扭蛋工坊活动日，开始免费抽`, {
+    taskId: task.id,
+  });
+
+  // 2️⃣ 查活动信息(判断是否有免费次数)
+  let lotteryInfo;
+  try {
+    lotteryInfo = await client.sendWithPromise("activity_getlotteryinfo", {}, 6000);
+    addLog("INFO", "task", `[${token.name}] 扭蛋信息: freeCount=${lotteryInfo?.freeCount ?? "?"}, drawCount=${lotteryInfo?.drawCount ?? "?"}`, {
+      taskId: task.id,
+    });
+  } catch (e) {
+    addLog("WARN", "task", `[${token.name}] 获取扭蛋信息失败: ${e.message}`, {
+      taskId: task.id,
+    });
+    // 可能活动还没开，直接 skip
+    return;
+  }
+
+  // 3️⃣ 免费抽
+  try {
+    const res = await client.sendWithPromise(
+      "gacha_drawreward",
+      { num: 1, isGroup: false },
+      8000,
+    );
+    const code = res?.code ?? res?.errCode ?? 0;
+    if (code === 0 || code === "0" || code === undefined) {
+      addLog("INFO", "task", `[${token.name}] 🎰 免费扭蛋成功`, { taskId: task.id });
+      await logToDb(task.id, task.name, token.name, "gacha_drawreward", "success");
+    } else {
+      addLog("INFO", "task", `[${token.name}] 扭蛋结果 code=${code}(可能今日已免费抽过)`, {
+        taskId: task.id,
+      });
+      await logToDb(task.id, task.name, token.name, "gacha_drawreward", "skipped", `code=${code}`);
+    }
+  } catch (e) {
+    addLog("WARN", "task", `[${token.name}] 扭蛋异常: ${e.message}`, { taskId: task.id });
+    await logToDb(task.id, task.name, token.name, "gacha_drawreward", "skipped", e.message);
+  }
+
+  // 4️⃣ 尝试领累抽奖励(如果有达到的话)
+  // activity_getlotteryinfo 里如果有 claimable 字段就用
+  // 如果没有直接 try 一下 activity_claimlotteryreward
+  try {
+    const rewardRes = await client.sendWithPromise(
+      "activity_claimlotteryreward",
+      { type: 0 },
+      6000,
+    );
+    const code = rewardRes?.code ?? rewardRes?.errCode ?? 0;
+    if (code === 0 || code === "0" || code === undefined) {
+      addLog("INFO", "task", `[${token.name}] 🎁 累抽奖励领取成功`, { taskId: task.id });
+      await logToDb(task.id, task.name, token.name, "gacha_claimreward", "success");
+    }
+  } catch {
+    // 命令不存在或没达到累抽门槛，忽略
+  }
+}
+
 // ==================== 定时任务调度 ====================
 const cronJobs = new Map();
+// task id → true, 运行中就不允许重复触发(node-cron tick / 兜底巡检 共同遵守)
+const taskExecutionLocks = new Map();
+
+// 后端定时任务运行状态跟踪
+// roleid → { taskIds: Set<string>, startedAt: number }
+const backendRunningTokens = new Map();
+// task id → Set of roleids currently being executed
+const backendRunningTasks = new Map();
 
 // ==================== 长连接池 ====================
 // key = token.id (Supabase UUID) 或 token.roleid；value = GameClient
@@ -608,25 +1213,37 @@ async function registerAllCrons() {
   for (const job of cronJobs.values()) job.stop();
   cronJobs.clear();
 
-  const { data: tasks } = await supabase
+  const { data: tasks, error } = await supabase
     .from("cron_tasks")
     .select("*")
     .eq("enabled", true);
-  if (!tasks) return;
-
-  for (const task of tasks) {
-    registerCron(task);
+  if (error) {
+    addLog("ERROR", "cron", `读取 cron_tasks 失败: ${error.message}`, { code: error.code });
+    return;
   }
-  addLog("INFO", "cron", `已注册 ${tasks.length} 个定时任务`);
+  if (!tasks || tasks.length === 0) {
+    addLog("WARN", "cron", "没有 enabled=true 的定时任务,跳过注册");
+    return;
+  }
+
+  let ok = 0, fail = 0;
+  for (const task of tasks) {
+    const result = registerCron(task);
+    if (result === false) fail++; else ok++;
+  }
+  addLog("INFO", "cron", `已注册 ${ok}/${tasks.length} 个定时任务 (${fail} 失败)`);
 }
 
 function registerCron(task) {
   if (cronJobs.has(task.id)) {
     cronJobs.get(task.id).stop();
   }
-  // 兼容旧字段 cron_expression 和新字段 cron_expr
-  const cronExpr = task.cron_expr || task.cron_expression;
-  if (!task.enabled || !cronExpr) return;
+  // 兼容旧字段 cron_expression 和新字段 cron_expr,自动 trim 空格
+  const cronExpr = (task.cron_expr || task.cron_expression || "").trim();
+  if (!task.enabled || !cronExpr) {
+    addLog("WARN", "cron", `跳过: ${task.name} (enabled=${task.enabled}, expr="${cronExpr}")`);
+    return false;
+  }
 
   try {
     const job = cron.schedule(
@@ -646,8 +1263,81 @@ function registerCron(task) {
       "cron",
       `注册定时任务: ${task.name} (${cronExpr} Asia/Shanghai)`,
     );
+    return true;
   } catch (err) {
-    addLog("ERROR", "cron", `注册失败: ${task.name}`, { error: err.message });
+    addLog("ERROR", "cron", `注册失败: ${task.name} expr="${cronExpr}"`, { error: err.message });
+    return false;
+  }
+}
+
+/**
+ * 兜底巡检:防止 Railway 休眠导致 node-cron tick 被错过
+ * 每 30 秒检查一次,如果发现"上一个本该执行的时间点"已经过了,
+ * 但 last_run_at 还没到那个时间点,就手动补跑一次
+ */
+const FALLBACK_MISSED_TOLERANCE_MS = 2 * 60 * 1000; // 超过 2 分钟就算错过了
+async function runFallbackCronCheck() {
+  try {
+    const { data: tasks, error } = await supabase
+      .from("cron_tasks")
+      .select("*")
+      .eq("enabled", true);
+    if (error || !tasks || tasks.length === 0) return;
+
+    const now = new Date();
+
+    for (const task of tasks) {
+      const lockKey = String(task.id);
+      // 全局锁:node-cron tick 正在跑,跳过
+      if (taskExecutionLocks.get(lockKey)) continue;
+
+      const cronExpr = (task.cron_expr || task.cron_expression || "").trim();
+      if (!cronExpr) continue;
+
+      let prevRun;
+      try {
+        const interval = parseCronExpr(cronExpr, {
+          currentDate: now,
+          timezone: "Asia/Shanghai",
+        });
+        // prev() 返回 "上一个执行时间点"
+        prevRun = interval.prev();
+      } catch {
+        continue; // cron_expr 解析失败,跳过
+      }
+
+      if (!prevRun) continue;
+
+      // prevRun 是 node-cron 理论上应该触发的时间点
+      // 如果 prevRun + 2min < now, 说明 tick 已经错过
+      const prevRunDate = new Date(prevRun);
+      const missedThreshold = prevRunDate.getTime() + FALLBACK_MISSED_TOLERANCE_MS;
+      if (now.getTime() < missedThreshold) continue; // 还没到"错过"的阈值,再等等
+
+      // 检查 last_run_at:如果 last_run_at >= prevRun,说明这个 tick 已经跑过了
+      if (task.last_run_at) {
+        const lastRunDate = new Date(task.last_run_at);
+        if (lastRunDate.getTime() >= prevRunDate.getTime()) continue; // 已执行过
+      }
+
+      // 命中!补跑这个任务
+      addLog(
+        "WARN",
+        "cron-fallback",
+        `发现错过的 tick! ${task.name} 本该在 ${prevRunDate.toISOString()} 执行,补跑中...`,
+        { taskId: task.id, prevRun: prevRunDate.toISOString() },
+      );
+      executeTask(task).catch((err) => {
+        addLog(
+          "ERROR",
+          "cron-fallback",
+          `补跑失败: ${task.name}`,
+          { error: err.message },
+        );
+      });
+    }
+  } catch (err) {
+    addLog("ERROR", "cron-fallback", `兜底巡检异常: ${err.message}`);
   }
 }
 
@@ -721,6 +1411,10 @@ async function init() {
     5 * 60 * 1000,
   );
 
+  // ========== 兜底巡检:每 30 秒检查一次有没有错过的 tick ==========
+  setInterval(runFallbackCronCheck, 30 * 1000);
+  addLog("INFO", "cron-fallback", "兜底巡检已启动 (每 30 秒检查一次)");
+
   addLog("INFO", "server", "服务器就绪");
 }
 
@@ -731,6 +1425,8 @@ app.get("/health", (req, res) => {
     status: "ok",
     time: new Date().toISOString(),
     activeCrons: cronJobs.size,
+    activeTaskLocks: taskExecutionLocks.size,
+    runningTokens: backendRunningTokens.size,
     logsInMemory: logs.length,
   });
 });
@@ -953,10 +1649,66 @@ app.post("/api/tasks/:id/run", async (req, res) => {
     .eq("id", req.params.id)
     .single();
   if (!task) return res.status(404).json({ error: "任务不存在" });
-  executeTask(task).catch((err) =>
+  executeTask(task, true).catch((err) =>
     addLog("ERROR", "api", `手动执行失败: ${err.message}`),
   );
   res.json({ status: "running", task: task.name });
+});
+
+// ========== WS 冲突保护:前端查询后端运行状态 ==========
+app.get("/api/tasks/status", async (req, res) => {
+  // 1. 后端正在执行的 token
+  const runningTokens = {};
+  for (const [rid, info] of backendRunningTokens) {
+    runningTokens[rid] = {
+      taskIds: Array.from(info.taskIds),
+      runningMs: Date.now() - info.startedAt,
+    };
+  }
+
+  // 2. 后端正在执行的 task
+  const runningTasks = {};
+  for (const [tid, rids] of backendRunningTasks) {
+    runningTasks[tid] = Array.from(rids);
+  }
+
+  // 3. 所有 enabled 的 cron 任务 + 下次执行时间(用 cron-parser 解析 DB 里的表达式)
+  const scheduledNextRun = [];
+  const { data: dbTasks } = await supabase
+    .from("cron_tasks")
+    .select("id,cron_expr,name,enabled")
+    .eq("enabled", true);
+  if (dbTasks) {
+    for (const t of dbTasks) {
+      const expr = (t.cron_expr || "").trim();
+      if (!expr) continue;
+      try {
+        const interval = parseCronExpr(expr, {
+          tz: "Asia/Shanghai",
+          currentDate: new Date(),
+        });
+        const next = interval.next();
+        scheduledNextRun.push({
+          taskId: t.id,
+          taskName: t.name,
+          cronExpr: expr,
+          nextRunMs: next.getTime() - Date.now(),
+          nextRunIso: next.toISOString(),
+        });
+      } catch (e) {
+        addLog("WARN", "status", `cron-parser 解析失败: ${t.name} expr="${expr}"`, { error: e.message });
+      }
+    }
+  }
+  scheduledNextRun.sort((a, b) => a.nextRunMs - b.nextRunMs);
+
+  res.json({
+    runningTokens,
+    runningTasks,
+    scheduledNextRun,
+    cronSize: cronJobs.size,
+    serverTime: Date.now(),
+  });
 });
 
 app.get("/api/logs", (req, res) => {
