@@ -153,16 +153,9 @@ const TASK_DEFINITIONS = {
   },
   dailyBundle: {
     name: "一键日常",
-    commands: [
-      { cmd: "system_signinreward", params: {} },
-      { cmd: "system_claimhangupreward", params: {} },
-      { cmd: "task_claimdailyreward", params: { rewardId: 0 } },
-      { cmd: "tower_getinfo", params: {} },
-      { cmd: "tower_claimreward", params: {} },
-      { cmd: "mail_claimallattachment", params: { category: 0 } },
-      { cmd: "legacy_getinfo", params: {} },
-      { cmd: "legacy_claimhangup", params: {} },
-    ],
+    // 用 handler 模式:动态遍历所有可能的 rewardId 领积分宝箱
+    // (静态 commands 里 rewardId 写死 0 是旧 bug,已全挂)
+    handler: "dailyBundle",
   },
 
   // ============== 核心定时任务（之前缺失的） ==============
@@ -565,6 +558,8 @@ async function executeTask(task, isManual = false) {
             await runAutoArena(client, token, roleInfo, task, dh);
           } else if (dh.handler === "gachaDaily") {
             await runGachaDaily(client, token, roleInfo, task, dh);
+          } else if (dh.handler === "dailyBundle") {
+            await runDailyBundle(client, token, roleInfo, task);
           } else {
             addLog("WARN", "task", `未知 handler: ${dh.handler}，跳过`, {
               taskId: task.id,
@@ -663,6 +658,99 @@ async function logToDb(taskId, taskName, tokenName, taskType, status, message) {
 }
 
 // ==================== 竞技场自动抢分(动态 handler) ====================
+/**
+ * dailyBundle handler — 一键清日常
+ *
+ * 修复说明:之前静态 commands 里 rewardId 写死 0,导致所有角色 200020 全挂
+ * 现在改为动态遍历所有可能的 rewardId 领积分宝箱
+ *
+ * 执行顺序:
+ * 1. system_signinreward       — 签到
+ * 2. system_claimhangupreward  — 挂机奖励
+ * 3. task_claimdailyreward    — 遍历 rewardId 0-15 领积分宝箱
+ * 4. tower_getinfo + tower_claimreward — 爬塔
+ * 5. mail_claimallattachment  — 邮件
+ */
+async function runDailyBundle(client, token, roleInfo, task) {
+  const tag = `[${token.name}]`;
+
+  // ---- 固定命令:签到 + 挂机奖励 ----
+  const fixedCommands = [
+    { cmd: "system_signinreward", params: {} },
+    { cmd: "system_claimhangupreward", params: {} },
+  ];
+  for (const c of fixedCommands) {
+    try {
+      await client.sendWithPromise(c.cmd, c.params, 6000);
+      addLog("INFO", "task", `${tag} ${c.cmd}: OK`, { taskId: task.id });
+    } catch (e) {
+      addLog("WARN", "task", `${tag} ${c.cmd}: ${e.message}`, { taskId: task.id });
+    }
+    await sleep(400);
+  }
+
+  // ---- 动态领取积分宝箱:遍历 rewardId 0-15 ----
+  // rewardId 对应 dailyPoint 积分档位,不同角色积分不同,让游戏服自己判断哪些可领
+  let rewardSuccess = 0;
+  let rewardSkipped = 0;
+  for (let rewardId = 0; rewardId <= 15; rewardId++) {
+    try {
+      await client.sendWithPromise(
+        "task_claimdailyreward",
+        { rewardId },
+        5000,
+      );
+      addLog("INFO", "task", `${tag} task_claimdailyreward(${rewardId}): OK`, {
+        taskId: task.id,
+      });
+      rewardSuccess++;
+    } catch (e) {
+      // 预期内:积分不够、已领取、档位不存在 — 游戏服返回 200020
+      const msg = e.message || "";
+      if (!msg.includes("200020") && !msg.includes("200160") && !msg.includes("not found")) {
+        addLog("WARN", "task", `${tag} task_claimdailyreward(${rewardId}): ${msg}`, {
+          taskId: task.id,
+        });
+      }
+      rewardSkipped++;
+    }
+    await sleep(300);
+  }
+  addLog(
+    rewardSuccess > 0 ? "INFO" : "WARN",
+    "task",
+    `${tag} dailyReward: 成功 ${rewardSuccess},跳过 ${rewardSkipped}`,
+    { taskId: task.id },
+  );
+
+  // ---- 爬塔 ----
+  try {
+    await client.sendWithPromise("tower_getinfo", {}, 6000);
+    await sleep(300);
+    try {
+      await client.sendWithPromise("tower_claimreward", {}, 6000);
+      addLog("INFO", "task", `${tag} tower_claimreward: OK`, { taskId: task.id });
+    } catch (e) {
+      addLog("WARN", "task", `${tag} tower_claimreward: ${e.message}`, {
+        taskId: task.id,
+      });
+    }
+  } catch (e) {
+    addLog("WARN", "task", `${tag} tower_getinfo: ${e.message}`, { taskId: task.id });
+  }
+  await sleep(300);
+
+  // ---- 邮件 ----
+  try {
+    await client.sendWithPromise("mail_claimallattachment", { category: 0 }, 6000);
+    addLog("INFO", "task", `${tag} mail_claimallattachment: OK`, { taskId: task.id });
+  } catch (e) {
+    addLog("WARN", "task", `${tag} mail_claimallattachment: ${e.message}`, {
+      taskId: task.id,
+    });
+  }
+}
+
 /**
  * 竞技场自动抢分：循环"获取对手 → 开打"直到门票耗尽
  * 照搬前端 batcharenafight 逻辑，但后端是短连接，打完 disconnect 自动释放
