@@ -695,14 +695,17 @@ async function runDailyBundle(client, token, roleInfo, task) {
   await tryCmd("system_mysharecallback", { isSkipShareCard: true, type: 3 }, "分享游戏");
   // 赠送好友金币(condition=3)
   await tryCmd("friend_batch", {}, "赠送好友金币");
-  // 免费招募(condition=4)
-  await tryCmd("hero_recruit", { recruitType: 3, recruitNumber: 1 }, "免费招募");
+  // 免费招募(condition=4,需要 2 次)
+  await tryCmd("hero_recruit", { recruitType: 3, recruitNumber: 1 }, "免费招募1");
+  await tryCmd("hero_recruit", { recruitType: 3, recruitNumber: 1 }, "免费招募2");
   // 免费点金(condition=6,最多 5 次)
   for (let i = 0; i < 5; i++) {
     const beforeOk = ok;
     await tryCmd("system_buygold", { buyNum: 1 }, null);
     if (ok === beforeOk) break; // 连续失败说明次数用完了
   }
+  // 开木质宝箱(condition=7,一次开 10 个满足 3 次要求)
+  await tryCmd("item_openbox", { itemId: 2001, number: 10 }, "开启木质宝箱");
 
   // ================ 2. 领取挂机奖励 + 盐罐 ================
   await tryCmd("system_claimhangupreward", {}, "领取挂机奖励");
