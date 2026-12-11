@@ -679,7 +679,7 @@ async function runDailyBundle(client, token, roleInfo, task) {
       const msg = e.message || "";
       // 游戏服返回数字错误码 → 预期内业务状态(已领取/条件不满足/模块未开/任务未完成等)
       // 只有网络/系统异常才算真失败
-      const isGameErrorCode = /\[\d{4,}\]/.test(msg);
+      const isGameErrorCode = /\[\s*-?\d{3,}\s*\]/.test(msg);
       if (isGameErrorCode || msg.includes("not found") || msg.includes("timeout")) {
         skip++;
       } else {
