@@ -750,12 +750,28 @@ async function runDailyBundle(client, token, roleInfo, task) {
   }
   await sleep(500);
 
+  // ================ 2c. 俱乐部BOSS ×2 ================
+  for (let i = 0; i < 2; i++) {
+    await tryCmd("fight_startlegionboss", {}, `军团BOSS ${i + 1}/2`);
+  }
+
+  // ================ 2d. 每日咸王考验 BOSS ×3 ================
+  // DAY_BOSS_MAP = [9904, 9905, 9901, 9902, 9903, 9904, 9905]; // 周日~周六(前端用 getUTCDay())
+  const DAY_BOSS_MAP = [9904, 9905, 9901, 9902, 9903, 9904, 9905];
+  const dayOfWeek = new Date().getUTCDay();
+  const todayBossId = DAY_BOSS_MAP[dayOfWeek];
+  for (let i = 0; i < 3; i++) {
+    await tryCmd("fight_startboss", { bossId: todayBossId }, `每日咸王BOSS ${i + 1}/3(bossId=${todayBossId})`);
+  }
+
   // ================ 3. 签到类(fixed rewards) ================
   await tryCmd("system_signinreward", {}, "福利签到");
   await tryCmd("legion_signin", {}, "俱乐部签到");          // ← 用户说的俱乐部签到!
   await tryCmd("discount_claimreward", {}, "每日礼包");
-  await tryCmd("card_claimreward", {}, "免费月卡礼包");
-  await tryCmd("card_claimreward", { cardId: 4003 }, "永久卡礼包");
+  await tryCmd("card_claimreward", {}, "免费月卡礼包(cardId=1)");
+  await tryCmd("card_claimreward", { cardId: 4001 }, "福利周卡(cardId=4001)");
+  await tryCmd("card_claimreward", { cardId: 4002 }, "福利月卡(cardId=4002)");
+  await tryCmd("card_claimreward", { cardId: 4003 }, "永久卡礼包(cardId=4003)");
 
   // ================ 4. 邮件 + 珍宝阁 ================
   await tryCmd("mail_claimallattachment", { category: 0 }, "邮件附件");
