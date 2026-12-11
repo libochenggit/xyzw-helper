@@ -677,8 +677,8 @@ async function runDailyBundle(client, token, roleInfo, task) {
       if (label) addLog("INFO", "task", `${tag} ${label}: OK`, { taskId: task.id });
     } catch (e) {
       const msg = e.message || "";
-      // 预期内:200020(已完成/条件不足)、200160(模块未开)、not found
-      if (msg.includes("200020") || msg.includes("200160") || msg.includes("not found") || msg.includes("-10006")) {
+      // 预期内:200020(已完成/条件不足)、200160(模块未开)、not found、-10006、200010(无效ID)、700010(任务未达成)
+      if (msg.includes("200020") || msg.includes("200160") || msg.includes("not found") || msg.includes("-10006") || msg.includes("200010") || msg.includes("700010")) {
         skip++;
       } else {
         fail++;
@@ -739,18 +739,18 @@ async function runDailyBundle(client, token, roleInfo, task) {
   await tryCmd("store_purchase", { goodsId: 1 }, "黑市购买");
 
   // ================ 6. 日常积分:先领每个任务的积分 ================
-  // 任务 ID 0-20(前端 taskConfig.tasks 里的 definition.id)
-  for (let taskId = 0; taskId <= 20; taskId++) {
+  // 真实 DailyTask IDs = 1-10 (从游戏 CDN config.json 的 DailyTaskConf 来)
+  for (let taskId = 1; taskId <= 10; taskId++) {
     await tryCmd("task_claimdailypoint", { taskId }, null);
   }
 
-  // ================ 7. 日常积分宝箱(rewardId 动态) ================
-  for (let rewardId = 0; rewardId <= 15; rewardId++) {
+  // ================ 7. 日常积分宝箱(rewardId 1-5: 20/40/60/80/100分) ================
+  for (let rewardId = 1; rewardId <= 5; rewardId++) {
     await tryCmd("task_claimdailyreward", { rewardId }, null);
   }
 
-  // ================ 8. 周常积分宝箱 ================
-  for (let rewardId = 0; rewardId <= 15; rewardId++) {
+  // ================ 8. 周常积分宝箱(rewardId 1-5: 100/200/300/400/500分) ================
+  for (let rewardId = 1; rewardId <= 5; rewardId++) {
     await tryCmd("task_claimweekreward", { rewardId }, null);
   }
 
