@@ -659,96 +659,114 @@ async function logToDb(taskId, taskName, tokenName, taskType, status, message) {
 
 // ==================== 竞技场自动抢分(动态 handler) ====================
 /**
- * dailyBundle handler — 一键清日常
+ * dailyBundle handler — 一键清日常 (完整搬运前端 DailyTaskRunner)
  *
- * 修复说明:之前静态 commands 里 rewardId 写死 0,导致所有角色 200020 全挂
- * 现在改为动态遍历所有可能的 rewardId 领积分宝箱
- *
- * 执行顺序:
- * 1. system_signinreward       — 签到
- * 2. system_claimhangupreward  — 挂机奖励
- * 3. task_claimdailyreward    — 遍历 rewardId 0-15 领积分宝箱
- * 4. tower_getinfo + tower_claimreward — 爬塔
- * 5. mail_claimallattachment  — 邮件
+ * 设计原则:能发就发,游戏服幂等 + 自校验
+ *   - 短连接拿不到 roleData/statistics,没法条件判断
+ *   - 游戏服对"已完成/条件不满足"统一返回 200020,静默跳过
+ *   - 命令按前端顺序排列,有依赖关系的保持先后
  */
 async function runDailyBundle(client, token, roleInfo, task) {
   const tag = `[${token.name}]`;
+  let ok = 0, skip = 0, fail = 0;
 
-  // ---- 固定命令:签到 + 挂机奖励 ----
-  const fixedCommands = [
-    { cmd: "system_signinreward", params: {} },
-    { cmd: "system_claimhangupreward", params: {} },
-  ];
-  for (const c of fixedCommands) {
+  const tryCmd = async (cmd, params = {}, label = null, timeout = 6000) => {
     try {
-      await client.sendWithPromise(c.cmd, c.params, 6000);
-      addLog("INFO", "task", `${tag} ${c.cmd}: OK`, { taskId: task.id });
+      await client.sendWithPromise(cmd, params, timeout);
+      ok++;
+      if (label) addLog("INFO", "task", `${tag} ${label}: OK`, { taskId: task.id });
     } catch (e) {
-      addLog("WARN", "task", `${tag} ${c.cmd}: ${e.message}`, { taskId: task.id });
-    }
-    await sleep(400);
-  }
-
-  // ---- 动态领取积分宝箱:遍历 rewardId 0-15 ----
-  // rewardId 对应 dailyPoint 积分档位,不同角色积分不同,让游戏服自己判断哪些可领
-  let rewardSuccess = 0;
-  let rewardSkipped = 0;
-  for (let rewardId = 0; rewardId <= 15; rewardId++) {
-    try {
-      await client.sendWithPromise(
-        "task_claimdailyreward",
-        { rewardId },
-        5000,
-      );
-      addLog("INFO", "task", `${tag} task_claimdailyreward(${rewardId}): OK`, {
-        taskId: task.id,
-      });
-      rewardSuccess++;
-    } catch (e) {
-      // 预期内:积分不够、已领取、档位不存在 — 游戏服返回 200020
       const msg = e.message || "";
-      if (!msg.includes("200020") && !msg.includes("200160") && !msg.includes("not found")) {
-        addLog("WARN", "task", `${tag} task_claimdailyreward(${rewardId}): ${msg}`, {
-          taskId: task.id,
-        });
+      // 预期内:200020(已完成/条件不足)、200160(模块未开)、not found
+      if (msg.includes("200020") || msg.includes("200160") || msg.includes("not found") || msg.includes("-10006")) {
+        skip++;
+      } else {
+        fail++;
+        addLog("WARN", "task", `${tag} ${label || cmd}: ${msg}`, { taskId: task.id });
       }
-      rewardSkipped++;
     }
-    await sleep(300);
+    await sleep(350);
+  };
+
+  // ================ 1. 基础任务(condition 2,3,4,6) ================
+  // 分享游戏(日常任务 condition=2)
+  await tryCmd("system_mysharecallback", { isSkipShareCard: true, type: 3 }, "分享游戏");
+  // 赠送好友金币(condition=3)
+  await tryCmd("friend_batch", {}, "赠送好友金币");
+  // 免费招募(condition=4)
+  await tryCmd("hero_recruit", { recruitType: 3, recruitNumber: 1 }, "免费招募");
+  // 免费点金(condition=6,最多 5 次)
+  for (let i = 0; i < 5; i++) {
+    const beforeOk = ok;
+    await tryCmd("system_buygold", { buyNum: 1 }, null);
+    if (ok === beforeOk) break; // 连续失败说明次数用完了
   }
+
+  // ================ 2. 领取挂机奖励 + 盐罐 ================
+  await tryCmd("system_claimhangupreward", {}, "领取挂机奖励");
+  // 盐罐循环:停 → 领 → 开
+  await tryCmd("bottlehelper_stop", {}, "盐罐停");
+  await tryCmd("bottlehelper_claim", {}, "盐罐领奖");
+  await tryCmd("bottlehelper_start", {}, "盐罐开");
+
+  // ================ 3. 签到类(fixed rewards) ================
+  await tryCmd("system_signinreward", {}, "福利签到");
+  await tryCmd("legion_signin", {}, "俱乐部签到");          // ← 用户说的俱乐部签到!
+  await tryCmd("discount_claimreward", {}, "每日礼包");
+  await tryCmd("card_claimreward", {}, "免费月卡礼包");
+  await tryCmd("card_claimreward", { cardId: 4003 }, "永久卡礼包");
+
+  // ================ 4. 邮件 + 珍宝阁 ================
+  await tryCmd("mail_claimallattachment", { category: 0 }, "邮件附件");
+  await tryCmd("collection_goodslist", {}, "珍宝阁列表");
+  await tryCmd("collection_claimfreereward", {}, "珍宝阁免费礼包");
+
+  // ================ 5. 免费活动 ================
+  await tryCmd("gacha_drawreward", { num: 1, isGroup: false }, "免费扭蛋");
+  // 免费钓鱼 ×3
+  for (let i = 0; i < 3; i++) {
+    await tryCmd("artifact_lottery", { lotteryNumber: 1, newFree: true, type: 1 }, null);
+  }
+  // 领取免费扫荡卷 ×3
+  for (let i = 0; i < 3; i++) {
+    await tryCmd("genie_buysweep", {}, null);
+  }
+  // 灯神免费扫荡 ×4 (魏蜀吴群雄 genieId 1-4)
+  for (let gid = 1; gid <= 4; gid++) {
+    await tryCmd("genie_sweep", { genieId: gid }, null);
+  }
+  // 黑市购买(condition=12)
+  await tryCmd("store_purchase", { goodsId: 1 }, "黑市购买");
+
+  // ================ 6. 日常积分:先领每个任务的积分 ================
+  // 任务 ID 0-20(前端 taskConfig.tasks 里的 definition.id)
+  for (let taskId = 0; taskId <= 20; taskId++) {
+    await tryCmd("task_claimdailypoint", { taskId }, null);
+  }
+
+  // ================ 7. 日常积分宝箱(rewardId 动态) ================
+  for (let rewardId = 0; rewardId <= 15; rewardId++) {
+    await tryCmd("task_claimdailyreward", { rewardId }, null);
+  }
+
+  // ================ 8. 周常积分宝箱 ================
+  for (let rewardId = 0; rewardId <= 15; rewardId++) {
+    await tryCmd("task_claimweekreward", { rewardId }, null);
+  }
+
+  // ================ 9. 爬塔 ================
+  await tryCmd("tower_getinfo", {}, "爬塔信息");
+  await tryCmd("tower_claimreward", {}, "爬塔领奖");
+
+  // ================ 10. 通行证奖励 ================
+  await tryCmd("activity_recyclewarorderrewardclaim", { actId: 1 }, "通行证奖励");
+
   addLog(
-    rewardSuccess > 0 ? "INFO" : "WARN",
+    ok > 5 ? "INFO" : "WARN",
     "task",
-    `${tag} dailyReward: 成功 ${rewardSuccess},跳过 ${rewardSkipped}`,
+    `${tag} 日常完成: 成功 ${ok},跳过 ${skip},失败 ${fail}`,
     { taskId: task.id },
   );
-
-  // ---- 爬塔 ----
-  try {
-    await client.sendWithPromise("tower_getinfo", {}, 6000);
-    await sleep(300);
-    try {
-      await client.sendWithPromise("tower_claimreward", {}, 6000);
-      addLog("INFO", "task", `${tag} tower_claimreward: OK`, { taskId: task.id });
-    } catch (e) {
-      addLog("WARN", "task", `${tag} tower_claimreward: ${e.message}`, {
-        taskId: task.id,
-      });
-    }
-  } catch (e) {
-    addLog("WARN", "task", `${tag} tower_getinfo: ${e.message}`, { taskId: task.id });
-  }
-  await sleep(300);
-
-  // ---- 邮件 ----
-  try {
-    await client.sendWithPromise("mail_claimallattachment", { category: 0 }, 6000);
-    addLog("INFO", "task", `${tag} mail_claimallattachment: OK`, { taskId: task.id });
-  } catch (e) {
-    addLog("WARN", "task", `${tag} mail_claimallattachment: ${e.message}`, {
-      taskId: task.id,
-    });
-  }
 }
 
 /**
