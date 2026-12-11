@@ -683,7 +683,7 @@ async function runDailyBundle(client, token, roleInfo, task) {
       if (isGameErrorCode || msg.includes("not found") || msg.includes("timeout")) {
         skip++;
         // 临时:skip 也打 INFO,便于排查福利卡等问题 —— 稍后删掉
-        if (label) addLog("INFO", "task", `${tag} ${label}: skip ${msg.Substring(0, [Math]::Min(80, msg.Length))}`, { taskId: task.id });
+        if (label) addLog("INFO", "task", `${tag} ${label}: skip ${msg.substring(0, Math.min(80, msg.length))}`, { taskId: task.id });
       } else {
         fail++;
         addLog("WARN", "task", `${tag} ${label || cmd}: ${msg}`, { taskId: task.id });
