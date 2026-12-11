@@ -697,7 +697,12 @@ async function runDailyBundle(client, token, roleInfo, task) {
   await tryCmd("friend_batch", {}, "赠送好友金币");
   // 免费招募(condition=4,需要 2 次)
   await tryCmd("hero_recruit", { recruitType: 3, recruitNumber: 1 }, "免费招募1");
+  // 第二次免费大概率被拒(每日限 1 次),如果被 skip 就用付费补足
+  const beforeRecruitOk = ok;
   await tryCmd("hero_recruit", { recruitType: 3, recruitNumber: 1 }, "免费招募2");
+  if (ok === beforeRecruitOk) {
+    await tryCmd("hero_recruit", { recruitType: 1, recruitNumber: 1 }, "付费招募补足");
+  }
   // 免费点金(condition=6,最多 5 次)
   for (let i = 0; i < 5; i++) {
     const beforeOk = ok;
@@ -713,6 +718,37 @@ async function runDailyBundle(client, token, roleInfo, task) {
   await tryCmd("bottlehelper_stop", {}, "盐罐停");
   await tryCmd("bottlehelper_claim", {}, "盐罐领奖");
   await tryCmd("bottlehelper_start", {}, "盐罐开");
+
+  // ================ 2b. 竞技场 1 场(condition=13,先完成日常积分任务) ================
+  try {
+    // 2b-1. 拿 battleVersion
+    let battleVersion = 0;
+    try {
+      const bv = await client.sendWithPromise("fight_startlevel", {}, 6000);
+      battleVersion = Number(bv?.battleData?.version || bv?.version || 0);
+    } catch (e) { /* 忽略,battleVersion=0 也能打 */ }
+    await sleep(300);
+    // 2b-2. 进入竞技场
+    try { await client.sendWithPromise("arena_startarea", {}, 6000); await sleep(500); } catch (e) { /* 有些情况已在里面 */ }
+    // 2b-3. 获取目标
+    let targets;
+    try { targets = await client.sendWithPromise("arena_getareatarget", { refresh: true }, 6000); }
+    catch (e) { try { targets = await client.sendWithPromise("arena_getareatarget", {}, 6000); } catch (e2) { /* skip */ } }
+    const targetId = pickArenaTargetId(targets);
+    if (targetId) {
+      await client.sendWithPromise("fight_startareaarena", { targetId, battleVersion }, 15000);
+      ok++;
+      addLog("INFO", "task", `${tag} 竞技场战斗1/1: OK`, { taskId: task.id });
+    } else {
+      skip++;
+      addLog("INFO", "task", `${tag} 竞技场: 无可用对手`, { taskId: task.id });
+    }
+  } catch (e) {
+    const msg = e.message || "";
+    if (/\[\s*-?\d{3,}\s*\]/.test(msg) || msg.includes("timeout")) { skip++; }
+    else { fail++; addLog("WARN", "task", `${tag} 竞技场异常: ${msg}`, { taskId: task.id }); }
+  }
+  await sleep(500);
 
   // ================ 3. 签到类(fixed rewards) ================
   await tryCmd("system_signinreward", {}, "福利签到");
