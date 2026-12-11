@@ -677,8 +677,10 @@ async function runDailyBundle(client, token, roleInfo, task) {
       if (label) addLog("INFO", "task", `${tag} ${label}: OK`, { taskId: task.id });
     } catch (e) {
       const msg = e.message || "";
-      // 预期内:200020(已完成/条件不足)、200160(模块未开)、not found、-10006、200010(无效ID)、700010(任务未达成)
-      if (msg.includes("200020") || msg.includes("200160") || msg.includes("not found") || msg.includes("-10006") || msg.includes("200010") || msg.includes("700010")) {
+      // 游戏服返回数字错误码 → 预期内业务状态(已领取/条件不满足/模块未开/任务未完成等)
+      // 只有网络/系统异常才算真失败
+      const isGameErrorCode = /\[\d{4,}\]/.test(msg);
+      if (isGameErrorCode || msg.includes("not found") || msg.includes("timeout")) {
         skip++;
       } else {
         fail++;
