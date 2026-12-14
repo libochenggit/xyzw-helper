@@ -677,14 +677,14 @@ async function runDailyBundle(client, token, roleInfo, task) {
     if (roleInfo?.role) {
       const role = roleInfo.role;
       addLog("INFO", "debug", `${tag} role keys=[${Object.keys(role).join(",")}]`, { taskId: task.id });
-      const cardKeys = Object.keys(role).filter(k => /card|privilege|welfare/i.test(k));
-      for (const k of cardKeys) {
-        const v = role[k];
-        addLog("INFO", "debug", `${tag} role.${k}=${JSON.stringify(v).substring(0, 200)}`, { taskId: task.id });
-        if (v && typeof v === "object") {
-          addLog("INFO", "debug", `${tag} role.${k} inner keys=[${Object.keys(v).join(",")}]`, { taskId: task.id });
-          for (const [kk, vv] of Object.entries(v)) {
-            addLog("INFO", "debug", `${tag} role.${k}[${kk}]=${JSON.stringify(vv).substring(0, 120)}`, { taskId: task.id });
+      // 搜所有可能跟福利/卡/特权相关的字段
+      const interesting = ["cardTime", "privilege", "benefit", "signInReward", "vipBenefit", "vipReward", "dailyReward", "welfare"];
+      for (const k of interesting) {
+        if (role[k] !== undefined && role[k] !== null) {
+          const v = role[k];
+          addLog("INFO", "debug", `${tag} role.${k}=${JSON.stringify(v).substring(0, 300)}`, { taskId: task.id });
+          if (v && typeof v === "object") {
+            addLog("INFO", "debug", `${tag} role.${k} inner keys=[${Object.keys(v).join(",")}]`, { taskId: task.id });
           }
         }
       }
