@@ -672,7 +672,11 @@ async function runDailyBundle(client, token, roleInfo, task) {
 
   const tryCmd = async (cmd, params = {}, label = null, timeout = 6000) => {
     try {
-      await client.sendWithPromise(cmd, params, timeout);
+      const resp = await client.sendWithPromise(cmd, params, timeout);
+      // DEBUG: card_claimreward 打印完整响应体
+      if (cmd === "card_claimreward") {
+        addLog("INFO", "carddebug", `${tag} card_claimreward resp=${JSON.stringify(resp).substring(0, 400)}`, { taskId: task.id });
+      }
       ok++;
       if (label) addLog("INFO", "task", `${tag} ${label}: OK`, { taskId: task.id });
     } catch (e) {
