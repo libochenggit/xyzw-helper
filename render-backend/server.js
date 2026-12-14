@@ -670,6 +670,35 @@ async function runDailyBundle(client, token, roleInfo, task) {
   const tag = `[${token.name}]`;
   let ok = 0, skip = 0, fail = 0;
 
+  // ===== DEBUG: 打印 roleInfo 里跟 card/privilege 相关的字段,找福利卡正确 cardId =====
+  try {
+    const cardKeys = Object.keys(roleInfo || {}).filter(k => /card|privilege|welfare/i.test(k));
+    for (const k of cardKeys) {
+      const v = roleInfo[k];
+      if (v && typeof v === "object") {
+        addLog("INFO", "debug", `${tag} roleInfo.${k} keys=[${Object.keys(v).join(",")}]`, { taskId: task.id });
+        // 打印每个 key 的最后领取时间
+        for (const [kk, vv] of Object.entries(v)) {
+          addLog("INFO", "debug", `${tag}   ${k}[${kk}] = ${JSON.stringify(vv)}`, { taskId: task.id });
+        }
+      } else {
+        addLog("INFO", "debug", `${tag} roleInfo.${k} = ${JSON.stringify(v)}`, { taskId: task.id });
+      }
+    }
+    // 再发 system_getplayerinfo 拿完整数据
+    const full = await client.sendWithPromise("system_getplayerinfo", {}, 8000);
+    const fullCardKeys = Object.keys(full || {}).filter(k => /card|privilege|welfare/i.test(k));
+    for (const k of fullCardKeys) {
+      const v = full[k];
+      if (v && typeof v === "object") {
+        addLog("INFO", "debug", `${tag} full.${k} keys=[${Object.keys(v).join(",")}]`, { taskId: task.id });
+        for (const [kk, vv] of Object.entries(v)) {
+          addLog("INFO", "debug", `${tag}   ${k}[${kk}] = ${JSON.stringify(vv).substring(0, 120)}`, { taskId: task.id });
+        }
+      }
+    }
+  } catch (e) { addLog("INFO", "debug", `${tag} roleInfo debug: ${e.message}`, { taskId: task.id }); }
+
   const tryCmd = async (cmd, params = {}, label = null, timeout = 6000) => {
     try {
       await client.sendWithPromise(cmd, params, timeout);
