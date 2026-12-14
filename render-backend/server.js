@@ -692,6 +692,32 @@ async function runDailyBundle(client, token, roleInfo, task) {
     await sleep(350);
   };
 
+  // ================ 0. 福利卡 PROBE(开头跑,连接刚建立不会断) ================
+  // card_claimreward 全部返回 [1400010] 没有购买月卡,福利卡应该是 PrivilegeConf 的独立命令
+  const PROBE_CMDS = [
+    { cmd: "privilege_claim", params: { id: 101 }, label: "probe privilege_claim id=101" },
+    { cmd: "privilege_claim", params: { id: 1 }, label: "probe privilege_claim id=1" },
+    { cmd: "privilege_claim", params: { id: 401 }, label: "probe privilege_claim id=401" },
+    { cmd: "privilege_claimreward", params: { id: 101 }, label: "probe privilege_claimreward 101" },
+    { cmd: "privilege_dailyreward", params: {}, label: "probe privilege_dailyreward" },
+    { cmd: "privilege_claimdaily", params: {}, label: "probe privilege_claimdaily" },
+    { cmd: "welfare_claim", params: {}, label: "probe welfare_claim" },
+    { cmd: "welfarecard_claim", params: {}, label: "probe welfarecard_claim" },
+    { cmd: "activity_welfareclaim", params: {}, label: "probe activity_welfareclaim" },
+    { cmd: "privilege_getinfo", params: {}, label: "probe privilege_getinfo" },
+    { cmd: "privilege_getdata", params: {}, label: "probe privilege_getdata" },
+    { cmd: "get_privilege_data", params: {}, label: "probe get_privilege_data" },
+    { cmd: "card_claimreward", params: { cardId: 2 }, label: "probe card id=2" },
+    { cmd: "card_claimreward", params: { cardId: 3 }, label: "probe card id=3" },
+    { cmd: "card_claimreward", params: { cardId: 101 }, label: "probe card id=101" },
+    { cmd: "card_claimreward", params: { cardId: 401 }, label: "probe card id=401" },
+    { cmd: "item_claimwelfarecard", params: {}, label: "probe item_claimwelfarecard" },
+    { cmd: "item_claimcardwelfarereward", params: {}, label: "probe item_claimcardwelfare" },
+    { cmd: "system_getwelfare", params: {}, label: "probe system_getwelfare" },
+    { cmd: "system_claimwelfare", params: {}, label: "probe system_claimwelfare" },
+  ];
+  for (const p of PROBE_CMDS) { await tryCmd(p.cmd, p.params, p.label); }
+
   // ================ 1. 基础任务(condition 2,3,4,6) ================
   // 分享游戏(日常任务 condition=2)
   await tryCmd("system_mysharecallback", { isSkipShareCard: true, type: 3 }, "分享游戏");
@@ -819,32 +845,6 @@ async function runDailyBundle(client, token, roleInfo, task) {
 
   // ================ 10. 通行证奖励 ================
   await tryCmd("activity_recyclewarorderrewardclaim", { actId: 1 }, "通行证奖励");
-
-  // ================ 福利卡 PROBE:放在 dailyBundle 最末尾,最后一个 token 的日志在 buffer 尾部不会被冲 ================
-  // card_claimreward 全部返回 [1400010] 没有购买月卡,福利卡应该是 PrivilegeConf 的独立命令
-  const PROBE_CMDS = [
-    { cmd: "privilege_claim", params: { id: 101 }, label: "probe privilege_claim id=101" },
-    { cmd: "privilege_claim", params: { id: 1 }, label: "probe privilege_claim id=1" },
-    { cmd: "privilege_claim", params: { id: 401 }, label: "probe privilege_claim id=401" },
-    { cmd: "privilege_claimreward", params: { id: 101 }, label: "probe privilege_claimreward 101" },
-    { cmd: "privilege_dailyreward", params: {}, label: "probe privilege_dailyreward" },
-    { cmd: "privilege_claimdaily", params: {}, label: "probe privilege_claimdaily" },
-    { cmd: "welfare_claim", params: {}, label: "probe welfare_claim" },
-    { cmd: "welfarecard_claim", params: {}, label: "probe welfarecard_claim" },
-    { cmd: "activity_welfareclaim", params: {}, label: "probe activity_welfareclaim" },
-    { cmd: "privilege_getinfo", params: {}, label: "probe privilege_getinfo" },
-    { cmd: "privilege_getdata", params: {}, label: "probe privilege_getdata" },
-    { cmd: "get_privilege_data", params: {}, label: "probe get_privilege_data" },
-    { cmd: "card_claimreward", params: { cardId: 2 }, label: "probe card id=2" },
-    { cmd: "card_claimreward", params: { cardId: 3 }, label: "probe card id=3" },
-    { cmd: "card_claimreward", params: { cardId: 101 }, label: "probe card id=101" },
-    { cmd: "card_claimreward", params: { cardId: 401 }, label: "probe card id=401" },
-    { cmd: "item_claimwelfarecard", params: {}, label: "probe item_claimwelfarecard" },
-    { cmd: "item_claimcardwelfarereward", params: {}, label: "probe item_claimcardwelfare" },
-    { cmd: "system_getwelfare", params: {}, label: "probe system_getwelfare" },
-    { cmd: "system_claimwelfare", params: {}, label: "probe system_claimwelfare" },
-  ];
-  for (const p of PROBE_CMDS) { await tryCmd(p.cmd, p.params, p.label); }
 
   addLog(
     ok > 5 ? "INFO" : "WARN",
