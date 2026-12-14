@@ -138,7 +138,18 @@
     </n-card>
 
     <!-- 执行日志 -->
-    <n-card title="📋 最近执行日志" class="logs-card">
+    <n-card class="logs-card">
+      <template #header>
+        <div style="display: flex; align-items: center; justify-content: space-between">
+          <span>📋 最近执行日志</span>
+          <n-button size="tiny" quaternary @click="loadLogs" :loading="loadingLogs">
+            <template #icon>
+              <n-icon><ReloadOutline /></n-icon>
+            </template>
+            刷新
+          </n-button>
+        </div>
+      </template>
       <n-data-table
         :columns="logColumns"
         :data="recentLogs"
@@ -233,9 +244,9 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, h, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, h, watch } from "vue";
 import { NButton, NIcon, NModal, NForm, NFormItem, NInput, NSelect, NSwitch, NTag, NSpace, NPopconfirm, NCard, useMessage } from "naive-ui";
-import { SyncOutline, RefreshOutline, Add } from "@vicons/ionicons5";
+import { SyncOutline, RefreshOutline, ReloadOutline, Add } from "@vicons/ionicons5";
 import { NDataTable } from "naive-ui";
 import { useTokenStore } from "@/stores/tokenStore";
 import { availableTasks } from "@/utils/batch/constants";
@@ -314,6 +325,7 @@ Object.assign(taskDefLabels, BACKEND_KEY_LABELS);
 
 // 报名类任务在「报名截止前」跑一次即可，时刻按开赛时间倒推（详见下方提示文案）
 const cronPresets = [
+  { label: "竞技场·每天21:50", expr: "50 21 * * *" },
   { label: "报名·周六/周日17:50", expr: "50 17 * * 0,6" },
   { label: "报名·周日17:50(蟠桃)", expr: "50 17 * * 0" },
   { label: "报名·周六17:50(盐场)", expr: "50 17 * * 6" },
@@ -345,7 +357,37 @@ watch(
   { deep: true },
 );
 
-// 云端 token 的 roleid ↔ uuid 映射（cron_tasks 存 uuid，表单用 roleId）
+// 本地 token 的 id ↔ roleId 双向映射
+const localIdToRoleId = computed(
+  () => new Map((tokenStore.gameTokens || []).map((t) => [t.id, String(t.roleId ?? "")])),
+);
+const localRoleIdToId = computed(() => {
+  const m = new Map();
+  for (const t of tokenStore.gameTokens || []) {
+    if (t.roleId != null) m.set(String(t.roleId), t.id);
+  }
+  return m;
+});
+
+// Token dropdown options — value uses token.id (100% unique),
+// label with smart formatting (avoid double server info)
+const tokenOptions = computed(() =>
+  (tokenStore.gameTokens || []).map((t) => {
+    const rawName = t.roleName || t.name || String(t.roleId ?? t.id) || "?";
+    const server = t.server || "";
+    const alreadyHasServer = /服|区/.test(rawName);
+    const label = alreadyHasServer
+      ? rawName
+      : server
+        ? `${rawName} (${server})`
+        : rawName;
+    return { label, value: t.id };
+  }),
+);
+
+// ========== 工具函数 ==========
+
+// 云端 token 的 roleid ↔ uuid 映射（cron_tasks 存 uuid）
 const roleIdToUuid = computed(
   () => new Map((cloudTokens.value || []).map((t) => [String(t.roleid), t.id])),
 );
@@ -374,14 +416,6 @@ const localTokenCount = computed(
 
 const enabledCount = computed(() => tasks.value.filter((t) => t.enabled).length);
 
-const tokenOptions = computed(() =>
-  (tokenStore.gameTokens || []).map((t) => ({
-    label: `${t.roleName || t.name || t.roleId || "?"} (${t.server || ""})`,
-    value: String(t.roleId),
-  })),
-);
-
-// ========== 工具函数 ==========
 function parseSelectedTasks(val) {
   if (!val) return [];
   if (Array.isArray(val)) return val;
@@ -486,7 +520,12 @@ const taskColumns = [
 ];
 
 const logColumns = [
-  { title: "时间", key: "created_at", width: 180 },
+  {
+    title: "时间",
+    key: "created_at",
+    width: 180,
+    render: (row) => formatBeijingTime(row.created_at),
+  },
   { title: "任务", key: "task_name", width: 120 },
   { title: "角色", key: "token_name", width: 120 },
   { title: "命令", key: "task_type", width: 200 },
@@ -502,7 +541,40 @@ const logColumns = [
   { title: "消息", key: "message" },
 ];
 
+// ========== 北京时间格式化 ==========
+function formatBeijingTime(isoStr) {
+  if (!isoStr) return "";
+  try {
+    // Supabase 返回的是 "2026-12-02T07:46:48.60256+00:00" (UTC)
+    // new Date() 会自动按浏览器本地时区显示,但为了统一,强制用 Asia/Shanghai
+    const date = new Date(isoStr);
+    return new Intl.DateTimeFormat("zh-CN", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).format(date);
+  } catch {
+    return String(isoStr);
+  }
+}
+
 // ========== 操作 ==========
+async function loadLogs() {
+  loadingLogs.value = true;
+  try {
+    recentLogs.value = await fetchCloudLogs(50);
+  } catch (e) {
+    // 静默失败,用户可以手动刷新
+  } finally {
+    loadingLogs.value = false;
+  }
+}
+
 async function loadAll() {
   // 诊断：直接打印本地 token 状态
   const localTokens = tokenStore.gameTokens;
@@ -526,13 +598,7 @@ async function loadAll() {
   } catch {
     cloudTokens.value = [];
   }
-  try {
-    recentLogs.value = await fetchCloudLogs(50);
-  } catch (e) {
-    // 日志失败不影响主流程
-  } finally {
-    loadingLogs.value = false;
-  }
+  await loadLogs();
 }
 
 async function handleSyncTokens() {
@@ -666,7 +732,7 @@ function openCreateDialog() {
     name: "",
     selected_tasks: ["dailyBundle"],
     cron_expr: "0 8 * * *",
-    tokenIds: (tokenStore.gameTokens || []).map((t) => String(t.roleId)),
+    tokenIds: [], // 默认空,让用户自己选
     enabled: true,
   };
   dialogVisible.value = true;
@@ -686,14 +752,17 @@ async function openEditDialog(row) {
   // 下拉选项 value 是前端函数名（如 startBatch），需要反向映射
   const backendKeys = parseSelectedTasks(row.selected_tasks);
   const frontendKeys = backendKeys.map((bk) => BACKEND_TO_FRONTEND[bk] || bk);
+  // 云端存的是 uuid → 转 roleId → 转本地 token.id（Select 的 value）
+  const cloudIds = parseTokenIds(row.selected_tokens || row.tokenIds);
+  const localIds = cloudIds.map((cid) => {
+    const rid = uuidToRoleId.value.get(cid) || cid; // uuid → roleId
+    return localRoleIdToId.value.get(String(rid)) || String(rid); // roleId → token.id
+  }).filter((id) => (tokenStore.gameTokens || []).some((t) => t.id === id));
   form.value = {
     name: row.name || "",
     selected_tasks: frontendKeys,
     cron_expr: row.cron_expr || row.cron_expression || "",
-    // 云端存的是 uuid，表单展示 roleId
-    tokenIds: parseTokenIds(row.selected_tokens || row.tokenIds).map(
-      (id) => uuidToRoleId.value.get(id) || String(id),
-    ),
+    tokenIds: localIds,
     enabled: row.enabled ?? true,
   };
   dialogVisible.value = true;
@@ -744,11 +813,12 @@ async function saveTask() {
       name: form.value.name.trim(),
       selected_tasks: JSON.stringify(backendKeys),
       cron_expr: form.value.cron_expr.trim(),
-      // 后端按 uuid 匹配 token，未同步到的角色退回 roleId（后端同样兼容）
+      // form.tokenIds 是本地 token.id → 先转 roleId → 再转云端 uuid
       selected_tokens: JSON.stringify(
-        form.value.tokenIds.map(
-          (rid) => roleIdToUuid.value.get(String(rid)) || String(rid),
-        ),
+        form.value.tokenIds.map((tid) => {
+          const rid = localIdToRoleId.value.get(tid) || tid; // token.id → roleId
+          return roleIdToUuid.value.get(rid) || rid; // roleId → uuid（后端兼容 roleId fallback）
+        }),
       ),
       enabled: form.value.enabled,
     };
@@ -824,7 +894,20 @@ async function runTask(row) {
   }
 }
 
-onMounted(loadAll);
+// ========== 30 秒自动刷新日志 ==========
+let logRefreshTimer = null;
+
+onMounted(() => {
+  loadAll();
+  logRefreshTimer = setInterval(loadLogs, 30_000);
+});
+
+onUnmounted(() => {
+  if (logRefreshTimer) {
+    clearInterval(logRefreshTimer);
+    logRefreshTimer = null;
+  }
+});
 </script>
 
 <style scoped>

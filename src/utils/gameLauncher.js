@@ -136,7 +136,9 @@ function isFailure(value) {
 export function buildMultiGameFrameSrc(baseUrl, session) {
   const scope = encodeURIComponent(session.scopeId);
   const tokenId = encodeURIComponent(session.tokenId);
-  return `${normalizeBaseUrl(baseUrl)}game/multi-game.html?scope=${scope}&bin_id=${tokenId}`;
+  // 加 t= 强制绕过浏览器缓存,每次打开都是最新版本
+  const t = Date.now();
+  return `${normalizeBaseUrl(baseUrl)}game/multi-game.html?scope=${scope}&bin_id=${tokenId}&t=${t}`;
 }
 
 export function resolveMultiGameFrameMessage({

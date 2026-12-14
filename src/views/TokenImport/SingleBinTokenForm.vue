@@ -192,6 +192,8 @@ const uploadBin = (binFile: File) => {
         token: roleToken,
         name: roleName,
         server: `${roleMeta.server}${roleMeta.roleIndex}` || "",
+        roleIndex: roleMeta.roleIndex ?? null,
+        roleId: roleMeta.roleId ?? null,
         wsUrl: importForm.wsUrl || "",
         importMethod: "bin",
       });

@@ -670,27 +670,6 @@ async function runDailyBundle(client, token, roleInfo, task) {
   const tag = `[${token.name}]`;
   let ok = 0, skip = 0, fail = 0;
 
-  // ===== DEBUG: 全量打印 roleInfo 所有顶层 key =====
-  try {
-    addLog("INFO", "debug", `${tag} roleInfo top-level keys=[${Object.keys(roleInfo || {}).join(",")}]`, { taskId: task.id });
-    // 深入 role 字段
-    if (roleInfo?.role) {
-      const role = roleInfo.role;
-      addLog("INFO", "debug", `${tag} role keys=[${Object.keys(role).join(",")}]`, { taskId: task.id });
-      // 搜所有可能跟福利/卡/特权相关的字段
-      const interesting = ["cardTime", "privilege", "benefit", "signInReward", "vipBenefit", "vipReward", "dailyReward", "welfare"];
-      for (const k of interesting) {
-        if (role[k] !== undefined && role[k] !== null) {
-          const v = role[k];
-          addLog("INFO", "debug", `${tag} role.${k}=${JSON.stringify(v).substring(0, 300)}`, { taskId: task.id });
-          if (v && typeof v === "object") {
-            addLog("INFO", "debug", `${tag} role.${k} inner keys=[${Object.keys(v).join(",")}]`, { taskId: task.id });
-          }
-        }
-      }
-    }
-  } catch (e) { addLog("INFO", "debug", `${tag} debug err: ${e.message}`, { taskId: task.id }); }
-
   const tryCmd = async (cmd, params = {}, label = null, timeout = 6000) => {
     try {
       await client.sendWithPromise(cmd, params, timeout);
@@ -789,29 +768,8 @@ async function runDailyBundle(client, token, roleInfo, task) {
   await tryCmd("system_signinreward", {}, "福利签到");
   await tryCmd("legion_signin", {}, "俱乐部签到");
   await tryCmd("discount_claimreward", {}, "每日礼包");
-
-  // ===== DEBUG: 循环发 cardId 1-50 找福利卡正确 ID =====
-  // card_claimreward 对已知 cardId 全部返回 [1400010] 没有购买月卡
-  // 但用户截图里福利卡可领,说明 cardId 不对或命令名不对
-  try {
-    const cardIdsToTest = [
-      ...Array.from({length: 50}, (_, i) => i + 1),    // 1-50
-      ...Array.from({length: 10}, (_, i) => 100 + i),  // 100-109
-      ...Array.from({length: 20}, (_, i) => 4000 + i), // 4000-4019
-      5001, 5002, 6001, 6002, 10001, 20001, 40001
-    ];
-    for (const cid of cardIdsToTest) {
-      try {
-        const resp = await client.sendWithPromise("card_claimreward", { cardId: cid }, 5000);
-        addLog("INFO", "cardprobe", `${tag} cardId=${cid} → ${JSON.stringify(resp).substring(0, 200)}`, { taskId: task.id });
-        if (resp && !/^\[/.test(JSON.stringify(resp))) {
-          addLog("INFO", "cardprobe", `✅✅✅ SUCCESS cardId=${cid} → ${JSON.stringify(resp).substring(0, 300)}`, { taskId: task.id });
-        }
-      } catch (e) {
-        addLog("INFO", "cardprobe", `${tag} cardId=${cid} → ERR: ${e.message.substring(0, 100)}`, { taskId: task.id });
-      }
-    }
-  } catch (e) { addLog("INFO", "cardprobe", `${tag} probe error: ${e.message}`, { taskId: task.id }); }
+  // cardId=1 = 免费福利卡,每日 10 金条 ✅(已验证)
+  await tryCmd("card_claimreward", { cardId: 1 }, "免费福利卡(10金条)");
 
   // ================ 4. 邮件 + 珍宝阁 ================
   await tryCmd("mail_claimallattachment", { category: 0 }, "邮件附件");

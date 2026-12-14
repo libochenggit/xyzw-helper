@@ -52,7 +52,7 @@ export const availableTasks = [
   { label: "营地挑战宠物", value: "batchCampChallengePet" },
   { label: "领取营地任务奖励", value: "batchCampClaimTasks" },
   { label: "批量申请俱乐部", value: "batchApplyLegion" },
-  { label: "一键竞技场战斗3次", value: "batcharenafight" },
+  { label: "竞技场自动抢分(后端21:50循环)", value: "batcharenafight" },
   { label: "一键钓鱼补齐", value: "batchTopUpFish" },
   { label: "一键竞技场补齐", value: "batchTopUpArena" },
   { label: "一键领取怪异塔免费道具", value: "batchClaimFreeEnergy" },
@@ -69,6 +69,10 @@ export const availableTasks = [
   { label: "一键扫荡灯神", value: "batchGenieSweep" },
   { label: "一键购买梦境商品", value: "batchBuyDreamItems" },
   { label: "一键玄武赐福", value: "batchXuanwuBlessing" },
+  // ============== 自动报名类(云端定时任务专用,本地浏览器不跑) ==============
+  { label: "自动报名·盐场活动", value: "signupSalt" },
+  { label: "自动报名·营地活动", value: "signupCamp" },
+  { label: "自动报名·蟠桃活动", value: "signupPeach" },
 ];
 
 // 月度任务目标

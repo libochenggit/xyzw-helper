@@ -3206,7 +3206,7 @@ import {
 } from "@/utils/schedulerWorker.js";
 import { findMissedRunTime } from "@/utils/taskCatchUp.js";
 import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
-import { syncTokensToCloud, fetchCloudTasks, fetchCloudLogs, runCloudTask, RAILWAY_API_BASE, API_KEY } from "@/utils/syncToCloud.js";
+import { syncTokensToCloud, fetchCloudTasks, fetchCloudLogs, runCloudTask, RAILWAY_API_BASE, API_KEY, fetchBackendStatus, detectTokenConflict } from "@/utils/syncToCloud.js";
 
 // Initialize token store, message service, and task runner
 const tokenStore = useTokenStore();
@@ -6473,6 +6473,40 @@ const onFootballPickChange = async (val) => {
 const startBatch = async () => {
   if (isRunning.value || selectedTokens.value.length === 0) return;
 
+  // ========== WS 冲突保护:前置检查 ==========
+  const selectedRoleids = selectedTokens.value
+    .map((id) => tokens.value.find((t) => t.id === id)?.roleId)
+    .filter(Boolean)
+    .map(String);
+
+  try {
+    const status = await fetchBackendStatus();
+    const check = detectTokenConflict(selectedRoleids, status, 60);
+    if (check.conflict) {
+      addLog({
+        time: new Date().toLocaleTimeString(),
+        message: `⚠️ 检测到冲突: ${check.reason} — 请等后端任务执行完再开始`,
+        type: "error",
+      });
+      message.warning("后端正在执行相同账号的定时任务,冲突期间会导致 WS 断开,请稍后重试");
+      return;
+    }
+    if (check.warn) {
+      addLog({
+        time: new Date().toLocaleTimeString(),
+        message: `⏰ ${check.reason} — 会自动暂停保护`,
+        type: "warning",
+      });
+    }
+  } catch (e) {
+    // 后端挂了不阻塞本地运行,只记一条 warning
+    addLog({
+      time: new Date().toLocaleTimeString(),
+      message: `后端状态查询失败(${e.message}),继续本地执行`,
+      type: "warning",
+    });
+  }
+
   isRunning.value = true;
   shouldStop.value = false;
 
@@ -6481,7 +6515,27 @@ const startBatch = async () => {
     tokenStatus.value[id] = "waiting";
   });
 
-  // 并行执行任务，但通过connectionQueue限制并发连接数
+  // ========== WS 冲突保护:运行中轮询 ==========
+  let conflictCheckTimer = null;
+  try {
+    conflictCheckTimer = setInterval(async () => {
+      if (shouldStop.value || !isRunning.value) return;
+      try {
+        const status = await fetchBackendStatus();
+        const check = detectTokenConflict(selectedRoleids, status, 60);
+        if (check.conflict) {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `🛑 WS 冲突! ${check.reason} — 自动暂停保护`,
+            type: "error",
+          });
+          shouldStop.value = true;
+        }
+      } catch {}
+    }, 30000); // 每 30 秒查一次(后端是纯内存 Map 遍历,几乎无开销;30s 足够快,冲突时停也不会晚)
+  } catch {}
+
+  // 并行执行任务,但通过connectionQueue限制并发连接数
   const taskPromises = selectedTokens.value.map(async (tokenId) => {
     if (shouldStop.value) return;
 
@@ -6556,6 +6610,10 @@ const startBatch = async () => {
   try {
     await Promise.all(taskPromises);
   } finally {
+    if (conflictCheckTimer) {
+      clearInterval(conflictCheckTimer);
+      conflictCheckTimer = null;
+    }
     isRunning.value = false;
     currentRunningTokenId.value = null;
   }

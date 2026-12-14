@@ -222,6 +222,14 @@ export const useTokenStore = defineStore("tokens", () => {
     const id =
       tokenData.id ||
       `token_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+
+    // 防重复: 按 id 或 roleId 匹配, 已存在则更新字段而非新增
+    const existingById = gameTokens.value.find((t) => t.id === id);
+    const existingByRoleId = tokenData.roleId
+      ? gameTokens.value.find((t) => t.roleId === tokenData.roleId)
+      : null;
+    const existing = existingById || existingByRoleId;
+
     const newToken = {
       id,
       name: tokenData.name,
@@ -235,14 +243,22 @@ export const useTokenStore = defineStore("tokens", () => {
       lastUsed: new Date().toISOString(),
       isActive: true,
       // URL获取相关信息
-      sourceUrl: tokenData.sourceUrl || null, // Token来源URL（用于刷新）
-      importMethod: tokenData.importMethod || "manual", // 导入方式：manual 或 url
+      sourceUrl: tokenData.sourceUrl || null, // Token来源URL(用于刷新)
+      importMethod: tokenData.importMethod || "manual", // 导入方式:manual 或 url
       avatar: tokenData.avatar || "", // 用户头像
       combUser: tokenData.combUser || null,
       serverId: tokenData.serverId ?? null,
       roleId: tokenData.roleId ?? null,
       roleIndex: tokenData.roleIndex ?? null,
     };
+
+    if (existing) {
+      // 已存在 → 合并更新(保留旧 id 避免引用断裂)
+      const idx = gameTokens.value.indexOf(existing);
+      const merged = { ...existing, ...newToken, id: existing.id };
+      gameTokens.value[idx] = merged;
+      return merged;
+    }
 
     gameTokens.value.push(newToken);
     return newToken;

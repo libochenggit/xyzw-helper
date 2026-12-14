@@ -164,6 +164,62 @@ export async function fetchCloudLogs(limit = 50) {
   return res.json();
 }
 
+// ============ WS 冲突保护 ============
+
+/**
+ * 拉取后端定时任务运行状态
+ * 返回: { runningTokens: {[roleid]: {taskIds, runningMs}}, runningTasks, scheduledNextRun, serverTime }
+ */
+export async function fetchBackendStatus() {
+  const res = await fetch(`${RAILWAY_API_BASE}/tasks/status`, {
+    headers: { "x-api-key": API_KEY },
+  });
+  if (!res.ok) throw new Error(`后端状态查询失败: ${res.status}`);
+  return res.json();
+}
+
+/**
+ * 检测前端选中的 tokens 跟后端运行中/即将运行的 tokens 是否冲突
+ * @param {string[]} selectedRoleids - 前端选中的 roleId 数组(字符串)
+ * @param {object} status - fetchBackendStatus() 返回值
+ * @param {number} warnAheadSec - 提前多少秒警告(默认 60s)
+ * @returns {{ conflict: boolean, reason: string, detail: object }}
+ */
+export function detectTokenConflict(selectedRoleids, status, warnAheadSec = 60) {
+  if (!status) return { conflict: false, reason: "", detail: {} };
+  const selected = new Set((selectedRoleids || []).map(String));
+
+  // 1) 后端正在使用的 token
+  const conflictingRunning = [];
+  for (const rid of Object.keys(status.runningTokens || {})) {
+    if (selected.has(rid)) {
+      conflictingRunning.push({ rid, info: status.runningTokens[rid] });
+    }
+  }
+  if (conflictingRunning.length > 0) {
+    return {
+      conflict: true,
+      reason: "后端定时任务正在使用相同 token",
+      detail: { conflictingRunning },
+    };
+  }
+
+  // 2) 后端即将执行(<= warnAheadSec)的任务 —— 我们不知道具体 token 列表,只能看时间
+  const upcomingSoon = (status.scheduledNextRun || []).filter(
+    (s) => s.nextRunMs >= 0 && s.nextRunMs <= warnAheadSec * 1000,
+  );
+  if (upcomingSoon.length > 0) {
+    return {
+      conflict: false, // 还没真冲突,但给个警告
+      reason: `后端有 ${upcomingSoon.length} 个定时任务将在 ${warnAheadSec}s 内执行`,
+      detail: { upcomingSoon },
+      warn: true,
+    };
+  }
+
+  return { conflict: false, reason: "", detail: {} };
+}
+
 // ============ 定时任务同步 ============
 
 /**
@@ -187,10 +243,16 @@ export const FRONTEND_TO_BACKEND_TASK_KEY = {
   batchMergeItems: "mergeBox",
   batchClaimFreeEnergy: "mergeBox",
   batchclubsign: "legionSignIn",
-  batchApplyLegion: "clubSignupSalt",
-  batchCampChallenge: "clubSignupCamp",
-  batchClaimPeachTasks: "clubSignupPeach",
-  batcharenafight: "arenaFight",
+  // 以下三个前端函数本地批量日常有真实实现(申请俱乐部/营地挑战/领蟠桃任务),
+  // 之前被错误映射成俱乐部活动报名,现已改为 null(后端不支持本地批量日常函数)
+  batchApplyLegion: null,
+  batchCampChallenge: null,
+  batchClaimPeachTasks: null,
+  batcharenafight: "autoArena",
+  // ============== 自动报名类(只有后端实现,本地浏览器不跑) ==============
+  signupSalt: "clubSignupSalt",
+  signupCamp: "clubSignupCamp",
+  signupPeach: "clubSignupPeach",
   // ============== 核心定时任务（已实现！） ==============
   resetBottles: "resetBottles",
   batchAddHangUpTime: "fillHangup",

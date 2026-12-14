@@ -282,6 +282,7 @@ import {
   watch,
 } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
+import { fetchBackendStatus, detectTokenConflict } from "@/utils/syncToCloud.js";
 import { BOSS_NAMES } from "./boss_names.js";
 
 const MAX_LOGS = 2000;
@@ -1293,7 +1294,61 @@ async function startOne(tokenId) {
   }
 }
 
+// ========== WS 冲突保护:前置检查 ==========
+async function checkBackendConflict() {
+  // 收集选中 token 的 roleId
+  const allTokens = tokenStore.gameTokens;
+  const selectedRoleids = selectedTokenIds.value
+    .map((tid) => {
+      const tok = Array.isArray(allTokens)
+        ? allTokens.find((t) => t.id === tid)
+        : Object.values(allTokens || {}).find((t) => t.id === tid);
+      return tok?.roleId ?? tok?.roleid ?? null;
+    })
+    .filter(Boolean)
+    .map(String);
+  if (selectedRoleids.length === 0) return { conflict: false, reason: "" };
+
+  try {
+    const status = await fetchBackendStatus();
+    return detectTokenConflict(selectedRoleids, status, 60);
+  } catch (e) {
+    addLog(selectedTokenIds.value[0] || "_", "系统", `后端状态查询失败(${e.message})，继续本地执行`, "warning");
+    return { conflict: false, reason: "", warn: false };
+  }
+}
+
+let conflictTimer = null;
+function startConflictPolling() {
+  if (conflictTimer) return;
+  conflictTimer = setInterval(async () => {
+    const check = await checkBackendConflict();
+    if (check.conflict) {
+      addLog("system", "冲突保护", `🛑 WS 冲突! ${check.reason} — 自动暂停所有账号`, "error");
+      stopSelected();
+    }
+  }, 30000);
+}
+function stopConflictPolling() {
+  if (conflictTimer) { clearInterval(conflictTimer); conflictTimer = null; }
+}
+
+// ========== 原有 startSelected ==========
 async function startSelected() {
+  // 前置冲突检查
+  const check = await checkBackendConflict();
+  if (check.conflict) {
+    addLog("system", "冲突保护", `⚠️ 检测到冲突: ${check.reason} — 请等后端任务执行完再开始`, "error");
+    message.warning("后端正在执行相同账号的定时任务，会导致 WS 断开冲突");
+    return;
+  }
+  if (check.warn) {
+    addLog("system", "冲突保护", `⏰ ${check.reason} — 冲突时会自动暂停`, "warning");
+  }
+
+  // 启动运行中轮询(只在有账号在跑时生效)
+  startConflictPolling();
+
   for (const tokenId of selectedTokenIds.value) {
     if (!isRunning(tokenId)) {
       startOne(tokenId);
@@ -1403,6 +1458,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  stopConflictPolling();
   if (tickTimer) {
     clearInterval(tickTimer);
     tickTimer = null;

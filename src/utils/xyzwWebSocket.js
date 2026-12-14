@@ -8,6 +8,11 @@ import { g_utils } from "./bonProtocol.js";
 import { sleep } from "./helperTaskRunner.js";
 import { gameLogger, wsLogger } from "./logger.js";
 
+// WS 调试开关: Console 里打 __xyzwDebug = true 即可开启
+if (typeof window !== "undefined") {
+  window.__xyzwDebug = window.__xyzwDebug || false;
+}
+
 /**
  * 错误码映射表
  * 用于将服务器返回的错误码转换为可读的错误描述
@@ -695,6 +700,14 @@ export class XyzwWebSocketClient {
           }
         }
 
+        // WS 调试: 打印所有收到的消息
+        if (typeof window !== "undefined" && window.__xyzwDebug) {
+          const cmd = packet.cmd || packet.method || "";
+          if (cmd !== "_sys/ack" && cmd !== "heart_beat") {
+            console.log("📥 WS接收:", cmd, packet.body || packet.params || {});
+          }
+        }
+
         // 回调处理
         if (this.messageListener) {
           this.messageListener(packet);
@@ -1086,6 +1099,9 @@ export class XyzwWebSocketClient {
           this.promises[wireSeq] = request;
         }
         socket.send(bin);
+        if (typeof window !== "undefined" && window.__xyzwDebug && task.cmd !== "heart_beat") {
+          console.log("📤 WS发送:", task.cmd, task.params || {});
+        }
         if (wireSeq !== 0) this.wireSeq = wireSeq;
 
         if (this.showMsg || task.cmd === "heart_beat") {
