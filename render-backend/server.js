@@ -673,28 +673,21 @@ async function runDailyBundle(client, token, roleInfo, task) {
   // ===== DEBUG: 全量打印 roleInfo 所有顶层 key =====
   try {
     addLog("INFO", "debug", `${tag} roleInfo top-level keys=[${Object.keys(roleInfo || {}).join(",")}]`, { taskId: task.id });
-    // 尝试 getplayerinfo 替代 system_getplayerinfo
-    const cmdsToTry = ["getplayerinfo", "system_getroleinfo", "role_getplayerinfo"];
-    for (const c of cmdsToTry) {
-      try {
-        const r = await client.sendWithPromise(c, {}, 5000);
-        if (r && !/^\[-?\d+\]/.test(r.message || "")) {
-          addLog("INFO", "debug", `${tag} ${c} keys=[${Object.keys(r).join(",")}]`, { taskId: task.id });
-          const cardKeys = Object.keys(r).filter(k => /card|privilege|welfare/i.test(k));
-          for (const k of cardKeys) {
-            const v = r[k];
-            if (v && typeof v === "object") {
-              addLog("INFO", "debug", `${tag}   ${c}.${k} keys=[${Object.keys(v).join(",")}]`, { taskId: task.id });
-              for (const [kk, vv] of Object.entries(v)) {
-                addLog("INFO", "debug", `${tag}     [${kk}]=${JSON.stringify(vv).substring(0, 100)}`, { taskId: task.id });
-              }
-            } else {
-              addLog("INFO", "debug", `${tag}   ${c}.${k}=${JSON.stringify(v)}`, { taskId: task.id });
-            }
+    // 深入 role 字段
+    if (roleInfo?.role) {
+      const role = roleInfo.role;
+      addLog("INFO", "debug", `${tag} role keys=[${Object.keys(role).join(",")}]`, { taskId: task.id });
+      const cardKeys = Object.keys(role).filter(k => /card|privilege|welfare/i.test(k));
+      for (const k of cardKeys) {
+        const v = role[k];
+        addLog("INFO", "debug", `${tag} role.${k}=${JSON.stringify(v).substring(0, 200)}`, { taskId: task.id });
+        if (v && typeof v === "object") {
+          addLog("INFO", "debug", `${tag} role.${k} inner keys=[${Object.keys(v).join(",")}]`, { taskId: task.id });
+          for (const [kk, vv] of Object.entries(v)) {
+            addLog("INFO", "debug", `${tag} role.${k}[${kk}]=${JSON.stringify(vv).substring(0, 120)}`, { taskId: task.id });
           }
-          break;
         }
-      } catch {}
+      }
     }
   } catch (e) { addLog("INFO", "debug", `${tag} debug err: ${e.message}`, { taskId: task.id }); }
 
