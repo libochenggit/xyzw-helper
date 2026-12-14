@@ -687,6 +687,7 @@ async function runDailyBundle(client, token, roleInfo, task) {
       const isGameErrorCode = /\[\s*-?\d{3,}\s*\]/.test(msg);
       if (isGameErrorCode || msg.includes("not found") || msg.includes("timeout")) {
         skip++;
+        if (label) addLog("INFO", "task", `${tag} ${label}: SKIP ${msg.substring(0, 80)}`, { taskId: task.id });
       } else {
         fail++;
         addLog("WARN", "task", `${tag} ${label || cmd}: ${msg}`, { taskId: task.id });
