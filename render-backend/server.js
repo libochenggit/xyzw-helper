@@ -669,6 +669,7 @@ async function logToDb(taskId, taskName, tokenName, taskType, status, message) {
 async function runDailyBundle(client, token, roleInfo, task) {
   const tag = `[${token.name}]`;
   let ok = 0, skip = 0, fail = 0;
+  addLog("INFO", "VERSION_MARK", `${tag} runDailyBundle version=20261214-debug-carddebug`);
 
   const tryCmd = async (cmd, params = {}, label = null, timeout = 6000) => {
     try {
