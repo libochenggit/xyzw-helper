@@ -854,19 +854,16 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
   await loadLearnedCodes();
 
   // ===== 0.5️⃣ 阵容切换:每个 token 个性化竞技场阵容 =====
-  // key = token.name 或 roleid (任一匹配即可), value = 游戏里预设阵容编号
-  // teamId=1 通常是推关默认阵容,teamId=2/3/4... 是玩家自定义阵容
-  // 不在表里的 token 用 DEFAULT_ARENA_FORMATION
-  const ARENA_FORMATION_MAP = {
-    // "小菜-0-363158378": 1,       // 按名字匹配
-    // 363158378: 1,               // 或按 roleid 匹配
-    "363158378": 1,   // 19001服小菜 → 阵容1
-    "366178979": 2,   // 9699服小菜 → 阵容2
-    "664420489": 2,   // 呱呱蛙 → 阵容2
-  };
+  // 从 task.settings.arenaFormation 读映射,格式: { "roleid1": 2, "roleid2": 1 }
+  // 没配的 token 用 DEFAULT_ARENA_FORMATION
   const DEFAULT_ARENA_FORMATION = 2;
-  const tokenKey = token.roleid || token.name;
-  const arenaFormation = ARENA_FORMATION_MAP[String(tokenKey)] ?? ARENA_FORMATION_MAP[token.name] ?? DEFAULT_ARENA_FORMATION;
+  let arenaFormation = DEFAULT_ARENA_FORMATION;
+  try {
+    const settings = typeof task.settings === "string" ? JSON.parse(task.settings) : (task.settings || {});
+    const tokenKey = String(token.roleid || token.name || "");
+    const fm = settings.arenaFormation || {};
+    arenaFormation = Number(fm[tokenKey]) || Number(fm[token.name]) || DEFAULT_ARENA_FORMATION;
+  } catch {}
   let originalTeamId = null;
   let didSwitchTeam = false;
   try {

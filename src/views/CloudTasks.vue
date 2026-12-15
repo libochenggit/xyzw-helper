@@ -226,6 +226,28 @@
           />
         </n-form-item>
 
+        <!-- 竞技场阵容配置:只在选中竞技场任务时显示 -->
+        <n-form-item v-if="showArenaFormation" label="竞技场阵容">
+          <div class="arena-formation-wrap">
+            <div v-if="selectedTokensWithRoleId.length === 0" class="field-hint">
+              请先在上方"执行角色"中选择角色
+            </div>
+            <div v-for="t in selectedTokensWithRoleId" :key="t.id" class="formation-row">
+              <span class="formation-label">{{ t.name }}</span>
+              <n-select
+                :value="form.settings.arenaFormation[t.roleId] ?? 2"
+                :options="formationOptions"
+                size="small"
+                style="width: 180px"
+                @update:value="(v) => (form.settings.arenaFormation[t.roleId] = v)"
+              />
+            </div>
+            <div v-if="selectedTokensWithRoleId.length > 0" class="field-hint">
+              定时任务开始前自动切换到对应阵容,打完竞技自动切回原阵容。未配置的角色默认用阵容 2。
+            </div>
+          </div>
+        </n-form-item>
+
         <n-form-item label="启用">
           <n-switch v-model:value="form.enabled" />
         </n-form-item>
@@ -282,7 +304,36 @@ const form = ref({
   cron_expr: "",
   tokenIds: [],
   enabled: true,
+  settings: { arenaFormation: {} },  // 每个 token 的竞技场阵容映射
 });
+
+// ========== 是否需要显示竞技场阵容配置 ==========
+// 当选中的任务包含竞技场相关任务时显示
+const ARENA_FRONTEND_KEYS = new Set(["batcharenafight", "batchTopUpArena"]);
+const ARENA_BACKEND_KEYS = new Set(["autoArena"]);
+const showArenaFormation = computed(() => {
+  const keys = form.value.selected_tasks || [];
+  return keys.some((k) => ARENA_FRONTEND_KEYS.has(k) || ARENA_BACKEND_KEYS.has(k));
+});
+// 当前选中的 token 列表(带 roleId)
+const selectedTokensWithRoleId = computed(() => {
+  return (form.value.tokenIds || [])
+    .map((tid) => {
+      const token = (tokenStore.gameTokens || []).find((t) => t.id === tid);
+      if (!token) return null;
+      const roleId = String(token.roleId ?? token.roleid ?? "");
+      return { id: tid, roleId, name: token.roleName || token.name || roleId };
+    })
+    .filter(Boolean);
+});
+// 阵容下拉选项
+const formationOptions = [
+  { label: "阵容 1 (默认推关)", value: 1 },
+  { label: "阵容 2", value: 2 },
+  { label: "阵容 3", value: 3 },
+  { label: "阵容 4", value: 4 },
+  { label: "阵容 5", value: 5 },
+];
 
 // ========== 数据映射 ==========
 // 下拉选项用 batch/constants.js 的 availableTasks（39 个全量任务）
@@ -734,6 +785,7 @@ function openCreateDialog() {
     cron_expr: "0 8 * * *",
     tokenIds: [], // 默认空,让用户自己选
     enabled: true,
+    settings: { arenaFormation: {} },
   };
   dialogVisible.value = true;
 }
@@ -758,12 +810,21 @@ async function openEditDialog(row) {
     const rid = uuidToRoleId.value.get(cid) || cid; // uuid → roleId
     return localRoleIdToId.value.get(String(rid)) || String(rid); // roleId → token.id
   }).filter((id) => (tokenStore.gameTokens || []).some((t) => t.id === id));
+  // 解析 settings(可能是 JSON 字符串或对象)
+  let parsedSettings = { arenaFormation: {} };
+  try {
+    if (row.settings) {
+      parsedSettings = typeof row.settings === "string" ? JSON.parse(row.settings) : row.settings;
+      if (!parsedSettings.arenaFormation) parsedSettings.arenaFormation = {};
+    }
+  } catch {}
   form.value = {
     name: row.name || "",
     selected_tasks: frontendKeys,
     cron_expr: row.cron_expr || row.cron_expression || "",
     tokenIds: localIds,
     enabled: row.enabled ?? true,
+    settings: parsedSettings,
   };
   dialogVisible.value = true;
 }
@@ -821,6 +882,8 @@ async function saveTask() {
         }),
       ),
       enabled: form.value.enabled,
+      // settings: 竞技场阵容映射,key=roleid(字符串),value=阵容编号
+      settings: JSON.stringify(form.value.settings || {}),
     };
 
     const headers = { "Content-Type": "application/json", "x-api-key": API_KEY };
@@ -1041,5 +1104,23 @@ onUnmounted(() => {
 
 .logs-card {
   margin-top: 16px;
+}
+
+/* 竞技场阵容配置区域 */
+.arena-formation-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.formation-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.formation-label {
+  min-width: 200px;
+  font-size: 13px;
+  color: #333;
 }
 </style>
