@@ -853,6 +853,29 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
   // 0️⃣ 加载历史学习到的错误码(幂等，只加载一次)
   await loadLearnedCodes();
 
+  // ===== 0.5️⃣ 阵容切换:竞技场专用阵容 =====
+  // 改这里!teamId 对应用户在游戏里预设的阵容编号
+  // teamId=1 通常是推关默认阵容,teamId=2/3/4... 是玩家自定义阵容
+  const ARENA_FORMATION_ID = 2;  // ← 改成你的竞技场阵容编号
+  let originalTeamId = null;
+  let didSwitchTeam = false;
+  try {
+    const ti = await client.sendWithPromise("presetteam_getinfo", {}, 5000);
+    const presetInfo = ti?.presetTeamInfo || ti?.data?.presetTeamInfo || ti;
+    originalTeamId = presetInfo?.useTeamId || presetInfo?.currentTeamId;
+    addLog("INFO", "task", `[${token.name}] 当前阵容 teamId=${originalTeamId}，目标阵容 teamId=${ARENA_FORMATION_ID}`, { taskId: task.id });
+    if (originalTeamId && Number(originalTeamId) !== Number(ARENA_FORMATION_ID)) {
+      await client.sendWithPromise("presetteam_saveteam", { teamId: ARENA_FORMATION_ID }, 5000);
+      didSwitchTeam = true;
+      addLog("INFO", "task", `[${token.name}] ✅ 已切换到竞技场阵容 teamId=${ARENA_FORMATION_ID}`, { taskId: task.id });
+      await sleep(500);
+    } else if (originalTeamId) {
+      addLog("INFO", "task", `[${token.name}] 已是目标阵容，无需切换`, { taskId: task.id });
+    }
+  } catch (te) {
+    addLog("WARN", "task", `[${token.name}] 阵容切换失败(不影响战斗): ${te.message}`, { taskId: task.id });
+  }
+
   // 1️⃣ 查咸神门票 (itemId=1007)
   let role = roleInfo?.role || roleInfo?.data?.role || roleInfo;
   if (!role?.items?.[1007]) {
@@ -1087,6 +1110,17 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
     `[${token.name}] 竞技场抢分完成：共打 ${fightsDone} 场 (胜:${wins}/负:${losses})，剩门票 ${ticketsLeft}`,
     { taskId: task.id },
   );
+
+  // ===== 切回原阵容 =====
+  if (didSwitchTeam && originalTeamId) {
+    try {
+      await client.sendWithPromise("presetteam_saveteam", { teamId: originalTeamId }, 5000);
+      addLog("INFO", "task", `[${token.name}] ✅ 已切回原阵容 teamId=${originalTeamId}`, { taskId: task.id });
+    } catch (re) {
+      addLog("WARN", "task", `[${token.name}] 切回原阵容失败: ${re.message}`, { taskId: task.id });
+    }
+  }
+
   await logToDb(
     task.id,
     task.name,
