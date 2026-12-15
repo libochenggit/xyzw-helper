@@ -487,7 +487,11 @@ async function executeTask(task, isManual = false) {
   // 报名类任务被跳过的账号,循环结束后汇总成一条日志,避免刷屏
   const signupSkips = [];
 
-  for (const token of targetTokens) {
+  // ===== 并行 worker pool (5 并发) =====
+  const CONCURRENCY = 5;
+
+  // 单个 token 的完整处理逻辑
+  async function runOneToken(token) {
     let client;
     try {
       // 1️⃣ 每次执行前先刷新 token（用 BIN 换全新 token）
@@ -600,8 +604,24 @@ async function executeTask(task, isManual = false) {
         try { client.disconnect(); } catch {}
       }
     }
-    await sleep(1500);
   }
+
+  // worker pool: 限制并发数
+  async function runWithConcurrency(items, worker, limit) {
+    const results = new Array(items.length);
+    let nextIndex = 0;
+    async function runner() {
+      while (nextIndex < items.length) {
+        const i = nextIndex++;
+        try { await worker(items[i]); } catch (e) {}
+      }
+    }
+    const runners = Array.from({ length: Math.min(limit, items.length) }, runner);
+    await Promise.all(runners);
+    return results;
+  }
+
+  await runWithConcurrency(targetTokens, runOneToken, CONCURRENCY);
 
   if (signupSkips.length > 0) {
     const detail = signupSkips.join("、");
@@ -1581,6 +1601,15 @@ async function init() {
 }
 
 // ==================== API 路由 ====================
+
+// Railway 默认 HTTP 健康检查路径是 / ,必须返回 200!
+app.get("/", (req, res) => {
+  res.json({
+    status: "ok",
+    service: "xyzw-backend",
+    time: new Date().toISOString(),
+  });
+});
 
 app.get("/health", (req, res) => {
   res.json({
