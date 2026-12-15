@@ -853,21 +853,31 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
   // 0️⃣ 加载历史学习到的错误码(幂等，只加载一次)
   await loadLearnedCodes();
 
-  // ===== 0.5️⃣ 阵容切换:竞技场专用阵容 =====
-  // 改这里!teamId 对应用户在游戏里预设的阵容编号
+  // ===== 0.5️⃣ 阵容切换:每个 token 个性化竞技场阵容 =====
+  // key = token.name 或 roleid (任一匹配即可), value = 游戏里预设阵容编号
   // teamId=1 通常是推关默认阵容,teamId=2/3/4... 是玩家自定义阵容
-  const ARENA_FORMATION_ID = 2;  // ← 改成你的竞技场阵容编号
+  // 不在表里的 token 用 DEFAULT_ARENA_FORMATION
+  const ARENA_FORMATION_MAP = {
+    // "小菜-0-363158378": 1,       // 按名字匹配
+    // 363158378: 1,               // 或按 roleid 匹配
+    "363158378": 1,   // 19001服小菜 → 阵容1
+    "366178979": 2,   // 9699服小菜 → 阵容2
+    "664420489": 2,   // 呱呱蛙 → 阵容2
+  };
+  const DEFAULT_ARENA_FORMATION = 2;
+  const tokenKey = token.roleid || token.name;
+  const arenaFormation = ARENA_FORMATION_MAP[String(tokenKey)] ?? ARENA_FORMATION_MAP[token.name] ?? DEFAULT_ARENA_FORMATION;
   let originalTeamId = null;
   let didSwitchTeam = false;
   try {
     const ti = await client.sendWithPromise("presetteam_getinfo", {}, 5000);
     const presetInfo = ti?.presetTeamInfo || ti?.data?.presetTeamInfo || ti;
     originalTeamId = presetInfo?.useTeamId || presetInfo?.currentTeamId;
-    addLog("INFO", "task", `[${token.name}] 当前阵容 teamId=${originalTeamId}，目标阵容 teamId=${ARENA_FORMATION_ID}`, { taskId: task.id });
-    if (originalTeamId && Number(originalTeamId) !== Number(ARENA_FORMATION_ID)) {
-      await client.sendWithPromise("presetteam_saveteam", { teamId: ARENA_FORMATION_ID }, 5000);
+    addLog("INFO", "task", `[${token.name}] 当前阵容 teamId=${originalTeamId}，目标阵容 teamId=${arenaFormation}`, { taskId: task.id });
+    if (originalTeamId && Number(originalTeamId) !== Number(arenaFormation)) {
+      await client.sendWithPromise("presetteam_saveteam", { teamId: arenaFormation }, 5000);
       didSwitchTeam = true;
-      addLog("INFO", "task", `[${token.name}] ✅ 已切换到竞技场阵容 teamId=${ARENA_FORMATION_ID}`, { taskId: task.id });
+      addLog("INFO", "task", `[${token.name}] ✅ 已切换到竞技场阵容 teamId=${arenaFormation}`, { taskId: task.id });
       await sleep(500);
     } else if (originalTeamId) {
       addLog("INFO", "task", `[${token.name}] 已是目标阵容，无需切换`, { taskId: task.id });
