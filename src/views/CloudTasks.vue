@@ -235,11 +235,11 @@
             <div v-for="t in selectedTokensWithRoleId" :key="t.id" class="formation-row">
               <span class="formation-label">{{ t.name }}</span>
               <n-select
-                :value="form.settings.arenaFormation[t.roleId] ?? 2"
+                :value="form.settings.arenaFormation[t.roleId]"
                 :options="formationOptions"
                 size="small"
                 style="width: 180px"
-                @update:value="(v) => (form.settings.arenaFormation[t.roleId] = v)"
+                @update:value="(v) => setArenaFormation(t.roleId, v)"
               />
             </div>
             <div v-if="selectedTokensWithRoleId.length > 0" class="field-hint">
@@ -317,11 +317,17 @@ const showArenaFormation = computed(() => {
 });
 // 当前选中的 token 列表(带 roleId)
 const selectedTokensWithRoleId = computed(() => {
+  const settings = form.value.settings;
+  if (!settings.arenaFormation) settings.arenaFormation = {};
   return (form.value.tokenIds || [])
     .map((tid) => {
       const token = (tokenStore.gameTokens || []).find((t) => t.id === tid);
       if (!token) return null;
       const roleId = String(token.roleId ?? token.roleid ?? "");
+      // 确保每个 roleId 在 arenaFormation 里有默认值 2
+      if (!(roleId in settings.arenaFormation)) {
+        settings.arenaFormation[roleId] = 2;
+      }
       return { id: tid, roleId, name: token.roleName || token.name || roleId };
     })
     .filter(Boolean);
@@ -334,6 +340,18 @@ const formationOptions = [
   { label: "阵容 4", value: 4 },
   { label: "阵容 5", value: 5 },
 ];
+
+// 安全设置竞技场阵容(确保 reactive 触发)
+function setArenaFormation(roleId, value) {
+  if (!form.value.settings.arenaFormation) {
+    form.value.settings.arenaFormation = {};
+  }
+  // 用新对象触发 Vue reactive 深层更新
+  form.value.settings.arenaFormation = {
+    ...form.value.settings.arenaFormation,
+    [roleId]: value,
+  };
+}
 
 // ========== 数据映射 ==========
 // 下拉选项用 batch/constants.js 的 availableTasks（39 个全量任务）
