@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { ref } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
 import { getCurrentTimeByFormat } from "@/utils/DateTimeUtils";
+import { getXyzwNewWsAgentUrl } from "@/utils/gameEndpoints";
 import { extractValidData } from "@/utils/legionWar";
 import { XyzwLegionWarWebSocketClient } from "@/utils/xyzwLegionWarWebSocket";
 
@@ -79,8 +80,7 @@ export const useLegionWarStore = defineStore("legionWar", () => {
 
       // 2. 构建 WS URL
       const baseWsUrl =
-        "wss://xxz-xyzw-new.hortorgames.com/agent" +
-        `?p=${encodeURIComponent(tokenStore.selectedToken.token)}` +
+        `${getXyzwNewWsAgentUrl()}?p=${encodeURIComponent(tokenStore.selectedToken.token)}` +
         `&e=x&sid2=${getbattlefield.info.sid}&lang=chinese` +
         `&sid2=${getbattlefield.info.sid}`;
 

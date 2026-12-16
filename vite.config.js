@@ -138,6 +138,33 @@ export default defineConfig(async () => {
       open: true,
       host: true,
       proxy: {
+        // 游戏服务器转发（与 deploy/nginx-xyzw.conf、src/utils/gameEndpoints.js 对应）
+        "/api/xyzw-game": {
+          target: "https://xxz-xyzw.hortorgames.com",
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/api\/xyzw-game/, ""),
+          secure: true,
+        },
+        "/api/xyzw-ws": {
+          target: "https://xxz-xyzw.hortorgames.com",
+          changeOrigin: true,
+          ws: true,
+          rewrite: (path) => path.replace(/^\/api\/xyzw-ws/, ""),
+          secure: true,
+        },
+        "/api/xyzw-new-ws": {
+          target: "https://xxz-xyzw-new.hortorgames.com",
+          changeOrigin: true,
+          ws: true,
+          rewrite: (path) => path.replace(/^\/api\/xyzw-new-ws/, ""),
+          secure: true,
+        },
+        "/api/xyzw-res": {
+          target: "https://xxz-xyzw-res.hortorgames.com",
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/api\/xyzw-res/, ""),
+          secure: true,
+        },
         // 手机号验证码接口需要以 ucenter-app-server Host 路由。
         "/api/hortor-ucenter": {
           target: "https://comb-platform.hortorgames.com",

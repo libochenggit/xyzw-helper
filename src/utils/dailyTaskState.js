@@ -1,3 +1,4 @@
+import { XYZW_RES_BASE } from "./gameEndpoints.js";
 const configsByVersion = new Map();
 const activeTokenRuns = new Set();
 
@@ -174,7 +175,7 @@ export async function loadDailyTaskConfig(
   if (!configsByVersion.has(version)) {
     const loading = (async () => {
       const response = await fetchConfig(
-        `https://xxz-xyzw-res.hortorgames.com/data/${version}/config.json`,
+        `${XYZW_RES_BASE}/data/${version}/config.json`,
         { signal: AbortSignal.timeout(30000) },
       );
       if (!response.ok) throw new Error("官方任务配置读取失败");

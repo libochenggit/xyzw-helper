@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
+import { getXyzwWsAgentUrl } from "@/utils/gameEndpoints";
 import {
   clearGameTokens as dbClearGameTokens,
   clearUserToken as dbClearUserToken,
@@ -199,7 +200,7 @@ export const useLocalTokenStore = defineStore("localToken", () => {
       };
 
       // 构建WebSocket URL
-      const baseWsUrl = "wss://xxz-xyzw.hortorgames.com/agent";
+      const baseWsUrl = getXyzwWsAgentUrl();
       const wsUrl =
         customWsUrl ||
         WsAgent.buildUrl(baseWsUrl, {

@@ -73,6 +73,7 @@ import { onMounted, ref } from "vue";
 import { useTokenStore } from "@/stores/tokenStore";
 import { getCurrentTimeByFormat } from "@/utils/DateTimeUtils";
 
+import { getXyzwNewWsAgentUrl } from "@/utils/gameEndpoints";
 import { isSameGameValue } from "@/utils/gameValue.js";
 import {
   extractValidData,
@@ -779,9 +780,7 @@ const fetchBattleRecords1 = async (getbattlefield) => {
       connectWebSocket();
       return;
     }
-    const baseWsUrl =
-      "wss://xxz-xyzw-new.hortorgames.com/agent" +
-      `?p=${encodeURIComponent(tokenStore.selectedToken.token)}&e=x&sid2=${getbattlefield?.info.sid}&lang=chinese&sid2=${getbattlefield?.info.sid}`;
+    const baseWsUrl = `${getXyzwNewWsAgentUrl()}?p=${encodeURIComponent(tokenStore.selectedToken.token)}&e=x&sid2=${getbattlefield?.info.sid}&lang=chinese&sid2=${getbattlefield?.info.sid}`;
     hint.value = getbattlefield?.info.battlefieldId;
     legionWarWebSocket = new XyzwLegionWarWebSocketClient({
       url: baseWsUrl,

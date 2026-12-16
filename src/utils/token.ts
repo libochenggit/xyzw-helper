@@ -1,6 +1,7 @@
 import axios from "axios";
 import { enc, lib, MD5 } from "crypto-js";
 import { g_utils } from "@/utils/bonProtocol";
+import { XYZW_GAME_HTTP_BASE } from "@/utils/gameEndpoints";
 
 /**
  * Derive the existing storage identity from the exact credential bytes.
@@ -116,7 +117,7 @@ export const scheduleAuthUserRequest = <T>(
 export const transformToken = async (arrayBuffer: ArrayBuffer) => {
   return authUserRateLimiter.schedule(async () => {
     const res = await axios.post(
-      "https://xxz-xyzw.hortorgames.com/login/authuser",
+      `${XYZW_GAME_HTTP_BASE}/login/authuser`,
       arrayBuffer,
       {
         params: {
@@ -147,7 +148,7 @@ export const transformToken = async (arrayBuffer: ArrayBuffer) => {
 export const getServerList = async (arrayBuffer: ArrayBuffer) => {
   // 如果是data URL格式，提取base64部分
   const res = await axios.post(
-    "https://xxz-xyzw.hortorgames.com/login/serverlist",
+    `${XYZW_GAME_HTTP_BASE}/login/serverlist`,
     arrayBuffer,
     {
       params: {

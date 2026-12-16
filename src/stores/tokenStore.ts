@@ -7,6 +7,7 @@ import useIndexedDB from "@/hooks/useIndexedDB";
 import router from "@/router";
 import { g_utils } from "@/utils/bonProtocol";
 
+import { getXyzwWsAgentUrl } from "@/utils/gameEndpoints";
 import { gameLogger, tokenLogger, wsLogger } from "@/utils/logger";
 import { generateRandomSeed } from "@/utils/randomSeed";
 import {
@@ -786,7 +787,7 @@ export const useTokenStore = defineStore("tokens", () => {
         }
       }
       // 6. 构建WebSocket URL
-      const baseWsUrl = `wss://xxz-xyzw.hortorgames.com/agent?p=${encodeURIComponent(actualToken)}&e=x&lang=chinese`;
+      const baseWsUrl = `${getXyzwWsAgentUrl()}?p=${encodeURIComponent(actualToken)}&e=x&lang=chinese`;
 
       const wsUrl = customWsUrl || baseWsUrl;
 
