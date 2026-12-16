@@ -1121,6 +1121,11 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
   // ===== 切回原阵容 =====
   if (didSwitchTeam && originalTeamId) {
     try {
+      // 先确保连接(打竞技可能断了)
+      if (!client.connected || client.ws?.readyState !== 1) {
+        addLog("INFO", "task", `[${token.name}] 重连后切回原阵容...`, { taskId: task.id });
+        await client.connect(10000);
+      }
       await client.sendWithPromise("presetteam_saveteam", { teamId: originalTeamId }, 5000);
       addLog("INFO", "task", `[${token.name}] ✅ 已切回原阵容 teamId=${originalTeamId}`, { taskId: task.id });
     } catch (re) {
