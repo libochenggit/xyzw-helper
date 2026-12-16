@@ -70,7 +70,7 @@ import { useTokenStore } from "@/stores/tokenStore";
 const router = useRouter();
 const message = useMessage();
 const tokenStore = useTokenStore();
-const { getArrayBuffer } = useIndexedDB();
+const { getArrayBuffer, storeArrayBuffer, deleteArrayBuffer } = useIndexedDB();
 
 // ============ BIN 格式转换 ============
 
@@ -138,9 +138,23 @@ const openGame = async () => {
     message.warning("请先选择一个Token");
     return;
   }
-  const binData = await getArrayBuffer(token.id);
+  let binData = await getArrayBuffer(token.id);
+  if (!binData && token.name) {
+    // 旧版本按账号名存储 BIN，找到后迁移到账号 ID 下（与刷新 Token 的逻辑一致）
+    binData = await getArrayBuffer(token.name);
+    if (binData) {
+      try {
+        await storeArrayBuffer(token.id, binData);
+        await deleteArrayBuffer(token.name);
+      } catch (error) {
+        console.warn("迁移BIN数据失败:", error);
+      }
+    }
+  }
   if (!binData) {
-    message.error("未找到该Token的BIN数据");
+    message.error(
+      "未找到该Token的BIN数据：手动/URL导入的账号没有BIN，请用BIN文件、微信扫码或手机号重新导入",
+    );
     return;
   }
   const converted = convertBinToLx(binData);

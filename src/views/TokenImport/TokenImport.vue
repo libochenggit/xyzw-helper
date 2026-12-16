@@ -190,6 +190,18 @@
               </template>
               打开游戏
             </n-button>
+            <n-button
+              type="primary"
+              :loading="isSyncingServerBins"
+              @click="syncBinsFromServer(false)"
+            >
+              <template #icon>
+                <NIcon>
+                  <Refresh />
+                </NIcon>
+              </template>
+              从服务器同步账号
+            </n-button>
             <n-button type="success" @click="goToDashboard">
               <template #icon>
                 <NIcon>
@@ -776,6 +788,11 @@ import {
   selectAllTokenIds,
   toggleTokenSelection,
 } from "@/utils/gameSelection";
+import {
+  markAutoSyncedServerBins,
+  shouldAutoSyncServerBins,
+  syncServerBins,
+} from "@/utils/serverBinSync";
 import { scheduleAuthUserRequest, transformToken } from "@/utils/token";
 import {
   generateBinFromCombUser,
@@ -2002,9 +2019,23 @@ const openGame = async () => {
     return;
   }
   // 从 IndexedDB 获取 BIN 数据，同步到 localStorage
-  const binData = await getArrayBuffer(token.id);
+  let binData = await getArrayBuffer(token.id);
+  if (!binData && token.name) {
+    // 旧版本按账号名存储 BIN，找到后迁移到账号 ID 下（与刷新 Token 的逻辑一致）
+    binData = await getArrayBuffer(token.name);
+    if (binData) {
+      try {
+        await storeArrayBuffer(token.id, binData);
+        await deleteArrayBuffer(token.name);
+      } catch (error) {
+        console.warn("迁移BIN数据失败:", error);
+      }
+    }
+  }
   if (!binData) {
-    message.error("未找到该Token的BIN数据");
+    message.error(
+      "未找到该Token的BIN数据：手动/URL导入的账号没有BIN，请用BIN文件、微信扫码或手机号重新导入",
+    );
     return;
   }
   // 转换为 lx 格式后存入 localStorage
@@ -2138,6 +2169,40 @@ const handleRateLimitWaiting = (data) => {
 };
 
 // 生命周期
+// 从自建服务器（/private-bins/，有访问密码）同步 BIN 账号
+const isSyncingServerBins = ref(false);
+const syncBinsFromServer = async (auto = false) => {
+  if (isSyncingServerBins.value) return;
+  isSyncingServerBins.value = true;
+  try {
+    const result = await syncServerBins({ tokenStore, storeArrayBuffer });
+    if (auto) markAutoSyncedServerBins();
+    if (!result.available) {
+      if (!auto) message.warning("服务器上没有可同步的账号");
+      return;
+    }
+    const parts = [];
+    if (result.added.length) parts.push(`新增 ${result.added.length} 个`);
+    if (result.updated.length) parts.push(`更新 ${result.updated.length} 个`);
+    if (result.failed.length) {
+      parts.push(`失败 ${result.failed.length} 个`);
+      console.error("服务器账号同步失败:", result.failed);
+    }
+    const text = `服务器账号同步完成：${parts.join("，") || "没有变化"}`;
+    if (result.failed.length) message.warning(text);
+    else message.success(text);
+    if (result.added.length || result.updated.length) showImportForm.value = false;
+    if (!tokenStore.selectedToken && tokenStore.gameTokens.length) {
+      tokenStore.selectToken(tokenStore.gameTokens[0].id);
+    }
+  } catch (error) {
+    if (auto) markAutoSyncedServerBins();
+    message.error(error?.message || "服务器账号同步失败");
+  } finally {
+    isSyncingServerBins.value = false;
+  }
+};
+
 onMounted(async () => {
   tokenStore.initTokenStore();
 
@@ -2146,6 +2211,11 @@ onMounted(async () => {
 
   // 处理URL参数
   await handleUrlParams();
+
+  // 新浏览器（还没有账号）自动从服务器同步一次 BIN 账号
+  if (!props.token && !props.api && shouldAutoSyncServerBins(tokenStore)) {
+    await syncBinsFromServer(true);
+  }
 
   // 如果没有token且没有URL参数，显示导入表单
   if (!tokenStore.hasTokens && !props.token && !props.api) {
