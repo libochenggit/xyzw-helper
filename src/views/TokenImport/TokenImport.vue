@@ -193,7 +193,7 @@
             <n-button
               type="primary"
               :loading="isSyncingServerBins"
-              @click="syncBinsFromServer(false)"
+              @click="syncBinsFromServer"
             >
               <template #icon>
                 <NIcon>
@@ -788,11 +788,7 @@ import {
   selectAllTokenIds,
   toggleTokenSelection,
 } from "@/utils/gameSelection";
-import {
-  markAutoSyncedServerBins,
-  shouldAutoSyncServerBins,
-  syncServerBins,
-} from "@/utils/serverBinSync";
+import { autoSyncServerBinsOnce, syncServerBins } from "@/utils/serverBinSync";
 import { scheduleAuthUserRequest, transformToken } from "@/utils/token";
 import {
   generateBinFromCombUser,
@@ -2171,14 +2167,13 @@ const handleRateLimitWaiting = (data) => {
 // 生命周期
 // 从自建服务器（/private-bins/，有访问密码）同步 BIN 账号
 const isSyncingServerBins = ref(false);
-const syncBinsFromServer = async (auto = false) => {
+const syncBinsFromServer = async () => {
   if (isSyncingServerBins.value) return;
   isSyncingServerBins.value = true;
   try {
     const result = await syncServerBins({ tokenStore, storeArrayBuffer });
-    if (auto) markAutoSyncedServerBins();
     if (!result.available) {
-      if (!auto) message.warning("服务器上没有可同步的账号");
+      message.warning("服务器上没有可同步的账号");
       return;
     }
     const parts = [];
@@ -2191,12 +2186,12 @@ const syncBinsFromServer = async (auto = false) => {
     const text = `服务器账号同步完成：${parts.join("，") || "没有变化"}`;
     if (result.failed.length) message.warning(text);
     else message.success(text);
-    if (result.added.length || result.updated.length) showImportForm.value = false;
+    if (result.added.length || result.updated.length)
+      showImportForm.value = false;
     if (!tokenStore.selectedToken && tokenStore.gameTokens.length) {
       tokenStore.selectToken(tokenStore.gameTokens[0].id);
     }
   } catch (error) {
-    if (auto) markAutoSyncedServerBins();
     message.error(error?.message || "服务器账号同步失败");
   } finally {
     isSyncingServerBins.value = false;
@@ -2212,9 +2207,9 @@ onMounted(async () => {
   // 处理URL参数
   await handleUrlParams();
 
-  // 新浏览器（还没有账号）自动从服务器同步一次 BIN 账号
-  if (!props.token && !props.api && shouldAutoSyncServerBins(tokenStore)) {
-    await syncBinsFromServer(true);
+  // 新浏览器（还没有账号）会在应用启动时自动从服务器同步，这里等它完成
+  if (!props.token && !props.api) {
+    await autoSyncServerBinsOnce({ tokenStore, storeArrayBuffer });
   }
 
   // 如果没有token且没有URL参数，显示导入表单

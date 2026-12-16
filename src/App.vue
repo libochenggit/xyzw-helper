@@ -17,7 +17,11 @@
 <script setup>
 import { darkTheme } from "naive-ui";
 import { computed, onMounted, onUnmounted } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useTheme } from "@/composables/useTheme";
+import useIndexedDB from "@/hooks/useIndexedDB";
+import { useTokenStore } from "@/stores/tokenStore";
+import { autoSyncServerBinsOnce } from "@/utils/serverBinSync";
 
 const { isDark, initTheme, setupSystemThemeListener, updateReactiveState } =
   useTheme();
@@ -37,7 +41,24 @@ const handleThemeChange = () => {
   }, 50);
 };
 
+// 新浏览器打开网站时，自动从自建服务器同步 BIN 账号（/private-bins/，有访问密码）
+const router = useRouter();
+const route = useRoute();
+const tokenStore = useTokenStore();
+const { storeArrayBuffer } = useIndexedDB();
+const autoSyncAccounts = async () => {
+  const result = await autoSyncServerBinsOnce({ tokenStore, storeArrayBuffer });
+  if (!result || (!result.added.length && !result.updated.length)) return;
+  if (!tokenStore.selectedToken && tokenStore.gameTokens.length) {
+    tokenStore.selectToken(tokenStore.gameTokens[0].id);
+  }
+  if (route.path === "/" || route.path === "/tokens") {
+    router.replace("/admin/dashboard");
+  }
+};
+
 onMounted(() => {
+  autoSyncAccounts();
   initTheme();
   setupSystemThemeListener();
 

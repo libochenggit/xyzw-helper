@@ -102,6 +102,25 @@ export async function syncServerBins({ tokenStore, storeArrayBuffer }) {
   return result;
 }
 
+let autoSyncPromise = null;
+
+/**
+ * 应用启动时调用：新浏览器（没有账号、也没自动同步过）自动同步一次，多处调用只执行一次。
+ * @param {object} deps 同 syncServerBins
+ * @returns {Promise<object|null>} 同步结果；未触发或失败时为 null
+ */
+export function autoSyncServerBinsOnce(deps) {
+  if (autoSyncPromise) return autoSyncPromise;
+  if (!shouldAutoSyncServerBins(deps.tokenStore)) return Promise.resolve(null);
+  autoSyncPromise = syncServerBins(deps)
+    .catch((error) => {
+      console.warn("服务器账号自动同步失败:", error?.message || error);
+      return null;
+    })
+    .finally(markAutoSyncedServerBins);
+  return autoSyncPromise;
+}
+
 /** 新浏览器（还没有任何账号、也没自动同步过）才自动同步一次。 */
 export function shouldAutoSyncServerBins(tokenStore) {
   try {
