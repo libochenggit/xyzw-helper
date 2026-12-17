@@ -916,19 +916,43 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
     });
   }
 
-  // 2.5️⃣ DEBUG: 查竞技场排名和场次结构
+  // 2.5️⃣ 查竞技场场次 + 当前排名（正式逻辑）
+  let arenaLevel = 0;         // 场次: 3=大师 4=高级 5=中级...
+  let currentWeekRank = 9999; // 当前周排名
+  let currentScore = 0;       // 当前积分
+  let currentPhase = "";      // 当前周 phase key
+
+  try {
+    const areaInfo = await client.sendWithPromise("arena_startarea", {}, 6000);
+    await sleep(400);
+    const area = areaInfo?.areaArena || {};
+    arenaLevel = Number(area.level || 0);
+    // 找最新的 phase（日期 key 最大的 = 当前周）
+    const phaseInfo = area.phaseInfo || {};
+    const phaseKeys = Object.keys(phaseInfo).sort();
+    if (phaseKeys.length > 0) {
+      currentPhase = phaseKeys[phaseKeys.length - 1];
+      const latest = phaseInfo[currentPhase];
+      currentWeekRank = Number(latest?.weekRank || 9999);
+      currentScore = Number(latest?.score || 0);
+    }
+    addLog("INFO", "task", `[${token.name}] 📊 场次=${arenaLevel} 本周排名=${currentWeekRank} 积分=${currentScore.toFixed(0)} phase=${currentPhase}`, { taskId: task.id });
+  } catch (de) {
+    addLog("WARN", "task", `[${token.name}] 查场次/排名失败: ${de.message}`, { taskId: task.id });
+  }
+
+  // 同时在排行榜里找自己的实时排名（更准）
   try {
     const rankResp = await client.sendWithPromise("arena_getarearank", { rankType: 1 }, 6000);
-    // 把完整 JSON 结构打出来（前 800 字符）
-    const rankStr = JSON.stringify(rankResp || "");
-    addLog("INFO", "task", `[${token.name}] 🏆 arena_getarearank 完整返回: ${rankStr.substring(0, Math.min(800, rankStr.length))}`, { taskId: task.id });
-    // 同时查 startarea 看有没有场次信息
-    const areaInfo = await client.sendWithPromise("arena_startarea", {}, 6000);
-    await sleep(500);
-    const areaStr = JSON.stringify(areaInfo || "");
-    addLog("INFO", "task", `[${token.name}] 📋 arena_startarea 返回: ${areaStr.substring(0, Math.min(500, areaStr.length))}`, { taskId: task.id });
+    const list = rankResp?.list || [];
+    const me = list.find((r) => String(r.roleId) === String(token.roleId));
+    if (me) {
+      addLog("INFO", "task", `[${token.name}] 🏆 排行榜实时排名=${me.rank} score=${me.score?.toFixed(0)}`, { taskId: task.id });
+      // 用实时排名覆盖 weekRank（更准）
+      currentWeekRank = Number(me.rank);
+    }
   } catch (de) {
-    addLog("WARN", "task", `[${token.name}] 查排名结构失败: ${de.message}`, { taskId: task.id });
+    // 排行榜查不到没关系，weekRank 已经够用
   }
 
   // 3️⃣ 进入竞技场
@@ -1133,8 +1157,9 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
       });
     }
 
-    // 3d. 每 5 场同步一次门票数量 + 恢复速率
+    // 3d. 每 5 场同步一次门票数量 + 排名 + TOP10 检测 + 时间窗口
     if (fightsDone % 5 === 0) {
+      // 同步门票
       try {
         const freshRole = await client.sendWithPromise("role_getroleinfo", {}, 8000);
         const freshR = freshRole?.role || freshRole?.data?.role;
@@ -1152,11 +1177,47 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
           }
         }
       } catch {}
+
+      // ✨ 排名感知: 每 5 场查一次实时排名
+      try {
+        const rankResp = await client.sendWithPromise("arena_getarearank", { rankType: 1 }, 6000);
+        const list = rankResp?.list || [];
+        const me = list.find((r) => String(r.roleId) === String(token.roleId));
+        if (me) {
+          currentWeekRank = Number(me.rank);
+          addLog("INFO", "task", `[${token.name}] 🏆 实时排名=${currentWeekRank}/${list.length}`, { taskId: task.id });
+
+          // 🎯 TOP 10 目标达成 → 立刻停
+          if (currentWeekRank <= 10) {
+            addLog("INFO", "task", `[${token.name}] 🎯 已进 TOP 10 (rank=${currentWeekRank})！停止抢分，保住排名`, { taskId: task.id });
+            break;
+          }
+
+          // 🛡️ 大师场(level<=3) 保级逻辑: 如果在 40-50 边缘且快到结算时间 → 降频
+          if (arenaLevel > 0 && arenaLevel <= 3 && currentWeekRank >= 40 && currentWeekRank <= 50) {
+            const bjNow = new Date(Date.now() + 8 * 3600 * 1000);
+            if (bjNow.getHours() >= 21) {
+              addLog("INFO", "task", `[${token.name}] 🛡️ 大师场 rank=${currentWeekRank} 处于保级边缘(${arenaLevel})，降低战斗频率`, { taskId: task.id });
+              currentDelay = Math.min(currentDelay * 1.5, MAX_DELAY); // 变慢 1.5x
+            }
+          }
+        }
+      } catch {}
+
+      // ⏰ 21:58 之后强制停（北京时间，留 2 分钟等结算）
+      const bjTime = new Date(Date.now() + 8 * 3600 * 1000);
+      if (bjTime.getHours() >= 22 || (bjTime.getHours() === 21 && bjTime.getMinutes() >= 58)) {
+        addLog("INFO", "task", `[${token.name}] ⏰ 已到 ${bjTime.toISOString().substring(11, 16)}，结算前停止抢分`, { taskId: task.id });
+        break;
+      }
+
       // 每 5 场同步成功后，慢慢恢复间隔
       currentDelay = Math.max(1200, currentDelay - 300);
     }
 
-    await sleep(currentDelay);
+    // 每场打完的间隔: 基础 delay + 随机抖动 300-800ms（防机器识别）
+    const jitter = 300 + Math.floor(Math.random() * 500); // 300-800ms
+    await sleep(currentDelay + jitter);
   }
 
   addLog(
