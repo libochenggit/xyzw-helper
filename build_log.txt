@@ -1,0 +1,67 @@
+﻿
+> xyzw-token-manager@2.0.0 build
+> vite build
+
+npm.cmd : [vite] '@vitejs/plugin-basic-ssl' not found, starting without HTTPS support.
+所在位置 行:15 字符: 1870
++ ... \kaifa\mysecond\xyzw_web_helper-main"; npm.cmd run build 2>&1 | Tee-O ...
++                                            ~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([vite] '@vitejs... HTTPS support.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[vite] Optional dependency "vite-plugin-vue-devtools" (Vue DevTools) not found; continuing without it.
+[36mvite v5.4.21 [32mbuilding for production...[36m[39m
+added "BackupRestore.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/BackupRestore.vue"
+added "BatchDailyTasks.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/BatchDailyTasks.vue"
+added "Changelog.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/Changelog.vue"
+added "CloudTasks.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/CloudTasks.vue"
+added "DailyTasks.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/DailyTasks.vue"
+added "Dashboard.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/Dashboard.vue"
+added "GameFeatures.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/GameFeatures.vue"
+added "GameMultiPlayer.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/GameMultiPlayer.vue"
+added "GamePlayer.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/GamePlayer.vue"
+added "GameRoles.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/GameRoles.vue"
+added "Home.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/Home.vue"
+added "LegionWar.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/LegionWar.vue"
+added "Login.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/Login.vue"
+added "NotFound.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/NotFound.vue"
+added "Profile.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/Profile.vue"
+added "PushingLevels.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/PushingLevels.vue"
+added "Register.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/Register.vue"
+added "TokenImport/BinTokenForm.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/TokenImport/BinTokenForm.vue"
+added "TokenImport/ManualTokenForm.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/TokenImport/ManualTokenForm.vue"
+added "TokenImport/MobileTokenForm.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/TokenImport/MobileTokenForm.vue"
+added "TokenImport/SingleBinTokenForm.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/TokenImport/SingleBinTokenForm.vue"
+added "TokenImport/TokenImport.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/TokenImport/TokenImport.vue"
+added "TokenImport/UrlTokenForm.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/TokenImport/UrlTokenForm.vue"
+added "TokenImport/WxQrcodeForm.vue" for "E:/kaifa/mysecond/xyzw_web_helper-main/src/views/TokenImport/WxQrcodeForm.vue"
+<index>
+├─ BackupRestore
+├─ BatchDailyTasks
+├─ Changelog
+├─ CloudTasks
+├─ DailyTasks
+├─ Dashboard
+├─ GameFeatures
+├─ GameMultiPlayer
+├─ GamePlayer
+├─ GameRoles
+├─ Home
+├─ LegionWar
+├─ Login
+├─ NotFound
+├─ Profile
+├─ PushingLevels
+├─ Register
+└─┬ TokenImport
+  ├─ BinTokenForm
+  ├─ ManualTokenForm
+  ├─ MobileTokenForm
+  ├─ SingleBinTokenForm
+  ├─ TokenImport
+  ├─ UrlTokenForm
+  └─ WxQrcodeForm
+
+writeConfigFiles: 50.988ms wrote dts file
+writeConfigFiles: 52.14ms
+transforming...

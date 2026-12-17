@@ -916,6 +916,21 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
     });
   }
 
+  // 2.5️⃣ DEBUG: 查竞技场排名和场次结构
+  try {
+    const rankResp = await client.sendWithPromise("arena_getarearank", { rankType: 1 }, 6000);
+    // 把完整 JSON 结构打出来（前 800 字符）
+    const rankStr = JSON.stringify(rankResp || "");
+    addLog("INFO", "task", `[${token.name}] 🏆 arena_getarearank 完整返回: ${rankStr.substring(0, Math.min(800, rankStr.length))}`, { taskId: task.id });
+    // 同时查 startarea 看有没有场次信息
+    const areaInfo = await client.sendWithPromise("arena_startarea", {}, 6000);
+    await sleep(500);
+    const areaStr = JSON.stringify(areaInfo || "");
+    addLog("INFO", "task", `[${token.name}] 📋 arena_startarea 返回: ${areaStr.substring(0, Math.min(500, areaStr.length))}`, { taskId: task.id });
+  } catch (de) {
+    addLog("WARN", "task", `[${token.name}] 查排名结构失败: ${de.message}`, { taskId: task.id });
+  }
+
   // 3️⃣ 进入竞技场
   try {
     await client.sendWithPromise("arena_startarea", {}, 6000);
