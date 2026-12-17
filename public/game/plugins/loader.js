@@ -46,7 +46,50 @@
       desc: "蟠桃园自动进场、上车护车、寻敌、拾取道具、布阵复活",
       defaultOn: true,
     },
+    {
+      id: "ten-palace-speed",
+      file: "ten-palace-speed.js",
+      name: "十殿加速",
+      desc: "十殿试炼战斗加速（默认 100 倍），右下角按钮可调倍速和 UI 全局加速",
+      defaultOn: true,
+    },
+    {
+      id: "battle-overlay",
+      file: "battle-overlay.js",
+      name: "战斗透视（锁头）",
+      desc: "战斗中在武将身上标出骨骼、节点和头板，右上角面板可开关各项",
+      defaultOn: true,
+    },
   ];
+
+  // 有的脚本（混淆器的“禁用控制台”选项）会把 console.* 换成空函数，加载后恢复，
+  // 以免整个游戏页的日志都消失。
+  const CONSOLE_METHODS = [
+    "log",
+    "info",
+    "warn",
+    "error",
+    "debug",
+    "exception",
+    "table",
+    "trace",
+  ];
+  const snapshotConsole = () => {
+    const saved = {};
+    for (const name of CONSOLE_METHODS) saved[name] = console[name];
+    return saved;
+  };
+  const restoreConsole = (saved) => {
+    for (const name of CONSOLE_METHODS) {
+      if (saved[name] && console[name] !== saved[name]) {
+        try {
+          console[name] = saved[name];
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  };
 
   const readConfig = () => {
     let saved = {};
@@ -105,12 +148,15 @@
     }
     for (const plugin of PLUGINS) {
       if (!state.config[plugin.id]) continue;
+      const savedConsole = snapshotConsole();
       try {
         await loadScript(BASE + plugin.file);
         state.loaded[plugin.id] = "ok";
       } catch (error) {
         state.loaded[plugin.id] = "error";
         console.error("[游戏脚本]", plugin.name, error);
+      } finally {
+        restoreConsole(savedConsole);
       }
     }
     renderList();
