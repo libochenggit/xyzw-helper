@@ -1,4 +1,5 @@
 import {
+  Alarm,
   Archive,
   ArrowUpCircle,
   ChatbubbleEllipsesSharp,
@@ -26,6 +27,7 @@ export const navGroups = [
   {
     title: "批量",
     items: [
+      { to: "/admin/automation", label: "自动托管", icon: Alarm },
       { to: "/admin/batch-daily-tasks", label: "批量日常", icon: Layers },
       { to: "/admin/PushingLevels", label: "主线推关", icon: ArrowUpCircle },
       {

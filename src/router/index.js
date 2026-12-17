@@ -124,6 +124,15 @@ const my_routes = [
         },
       },
       {
+        path: "automation",
+        name: "Automation",
+        component: () => import("@/views/Automation.vue"),
+        meta: {
+          title: "自动托管",
+          requiresToken: false,
+        },
+      },
+      {
         path: "batch-daily-tasks",
         name: "BatchDailyTasks",
         component: () => import("@/views/BatchDailyTasks.vue"),
