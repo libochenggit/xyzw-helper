@@ -201,7 +201,13 @@
           </div>
         </NCard>
 
-        <NGrid :cols="4" :x-gap="12" :y-gap="12" style="margin-top: 12px">
+        <NGrid
+          cols="2 s:4"
+          responsive="screen"
+          :x-gap="12"
+          :y-gap="12"
+          style="margin-top: 12px"
+        >
           <NGridItem v-for="rs in resetCards" :key="rs.label">
             <div class="stat-card" :class="rs.color">
               <div class="stat-icon">{{ rs.icon }}</div>
@@ -2172,6 +2178,9 @@ watch(
 <style scoped>
 .apex-challenge-container {
   padding: 8px;
+  min-width: 0;
+  /* 兜底：任何子内容都不允许把整页撑宽（否则手机上整页会被缩小） */
+  overflow-x: clip;
 }
 
 .toolbar {
@@ -2195,6 +2204,7 @@ watch(
 .toolbar .right {
   display: flex;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .tab-content {
@@ -2339,6 +2349,7 @@ watch(
   font-size: 12px;
   color: rgba(255, 255, 255, 0.65);
   margin-top: 2px;
+  white-space: nowrap;
 }
 
 /* 统计卡 */
@@ -2370,12 +2381,17 @@ watch(
 }
 .stat-info {
   flex: 1;
+  min-width: 0;
 }
 .stat-label {
   font-size: 12px;
   opacity: 0.85;
+  white-space: nowrap;
 }
 .stat-value2 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 22px;
   font-weight: 800;
   font-family: "DIN", "Helvetica Neue", sans-serif;
@@ -2400,6 +2416,8 @@ watch(
   gap: 10px;
 }
 .stage-node {
+  /* 等宽排列，不再按内容撑开导致宽窄不一 */
+  flex: 1 1 168px;
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -2537,5 +2555,54 @@ watch(
 .my-vote {
   margin-left: 6px;
   color: var(--n-primary-color, #18a058);
+}
+
+/* 手机：横幅上下排列，统计数字均分一行；阶段卡片一行一个 */
+@media (max-width: 640px) {
+  .season-banner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    padding: 16px;
+  }
+
+  .season-banner::before {
+    right: 12px;
+  }
+
+  .banner-title {
+    font-size: 22px;
+  }
+
+  .banner-right {
+    justify-content: space-around;
+    gap: 12px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+  }
+
+  .stage-node {
+    flex-basis: 100%;
+  }
+
+  .stat-card {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .stat-icon {
+    width: 36px;
+    height: 36px;
+    font-size: 22px;
+  }
+
+  .stat-value2 {
+    font-size: 18px;
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
 }
 </style>
