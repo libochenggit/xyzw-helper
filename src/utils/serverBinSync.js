@@ -12,19 +12,32 @@ import { getTokenId, transformToken } from "@/utils/token";
 const SYNC_BASE = `${import.meta.env.BASE_URL}private-bins/`;
 const AUTO_SYNC_FLAG = "xyzw:server-bins-auto-synced";
 
-const BIN_NAME_RE = /^bin-(.*?)服-([0-2])-\d{6,12}-(.*)\.bin$/;
+// 下载 BIN 的文件名格式：bin-{服}服-{角色序号}-{roleId}-{名称}.bin
+const BIN_NAME_RE = /^bin-.*?服-[0-2]-(\d{6,12})-(.*)\.bin$/;
 
 const parseBinFileName = (fileName) => {
+  const plain = String(fileName || "").replace(/\.bin$/i, "");
   const match = String(fileName || "").match(BIN_NAME_RE);
-  if (!match) {
-    return { name: String(fileName || "").replace(/\.bin$/i, ""), server: "" };
-  }
-  const [, server, roleIndex, roleName] = match;
-  return {
-    name: `${server}_${roleIndex}_${roleName}`,
-    server: `${server}${roleIndex}`,
-  };
+  if (!match) return { name: plain, roleId: "" };
+  return { name: match[2] || plain, roleId: match[1] };
 };
+
+/**
+ * 同一个角色每次导出的 BIN 字节都不同（加密带随机数），按字节算的账号 ID 会变，
+ * 所以除了 ID 外还按 roleId（或名称里的 roleId）识别同一个账号。
+ */
+const findSameAccounts = (tokens, tokenId, roleId) => {
+  const idInName = roleId ? new RegExp(`(^|\\D)${roleId}(\\D|$)`) : null;
+  return tokens.filter(
+    (t) =>
+      t.id === tokenId ||
+      (roleId &&
+        (String(t.roleId ?? "") === roleId || idInName.test(t.name || ""))),
+  );
+};
+
+const byCreatedAt = (a, b) =>
+  String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
 
 const fetchOk = async (url, as) => {
   const response = await fetch(url, {
@@ -50,10 +63,16 @@ const fetchOk = async (url, as) => {
  * @param {object} deps
  * @param {ReturnType<import("@/stores/tokenStore").useTokenStore>} deps.tokenStore
  * @param {(key: string, buf: ArrayBuffer) => Promise<boolean>} deps.storeArrayBuffer
- * @returns {Promise<{available: boolean, added: string[], updated: string[], failed: {file: string, error: string}[]}>} 同步结果
+ * @returns {Promise<{available: boolean, added: string[], updated: string[], merged: string[], failed: {file: string, error: string}[]}>} 同步结果
  */
 export async function syncServerBins({ tokenStore, storeArrayBuffer }) {
-  const result = { available: false, added: [], updated: [], failed: [] };
+  const result = {
+    available: false,
+    added: [],
+    updated: [],
+    merged: [],
+    failed: [],
+  };
 
   const manifest = await fetchOk(`${SYNC_BASE}index.json`, "json");
   if (manifest.status === 404) return result;
@@ -71,26 +90,42 @@ export async function syncServerBins({ tokenStore, storeArrayBuffer }) {
       if (!buffer) throw new Error("文件不存在");
       const tokenId = getTokenId(buffer);
       const roleToken = await transformToken(buffer);
-      const saved = await storeArrayBuffer(tokenId, buffer);
-      if (!saved) throw new Error("保存 BIN 到浏览器失败");
-
       const meta = parseBinFileName(file);
-      const existing = tokenStore.gameTokens.find((t) => t.id === tokenId);
-      if (existing) {
-        tokenStore.updateToken(tokenId, {
+
+      const same = findSameAccounts(
+        tokenStore.gameTokens,
+        tokenId,
+        meta.roleId,
+      ).sort(byCreatedAt);
+
+      if (same.length) {
+        // 保留最早的那个账号（原有账号），更新它的 Token 和 BIN；多出来的重复项删除
+        const keep = same[0];
+        const saved = await storeArrayBuffer(keep.id, buffer);
+        if (!saved) throw new Error("保存 BIN 到浏览器失败");
+        tokenStore.updateToken(keep.id, {
           token: roleToken,
-          importMethod: "bin",
+          ...(meta.roleId && !keep.roleId ? { roleId: meta.roleId } : {}),
           lastRefreshed: Date.now(),
         });
-        result.updated.push(existing.name || meta.name);
+        for (const dup of same.slice(1)) {
+          const wasSelected = tokenStore.selectedToken?.id === dup.id;
+          await tokenStore.removeToken(dup.id);
+          if (wasSelected) tokenStore.selectToken(keep.id);
+          result.merged.push(dup.name);
+        }
+        result.updated.push(keep.name || meta.name);
       } else {
+        const saved = await storeArrayBuffer(tokenId, buffer);
+        if (!saved) throw new Error("保存 BIN 到浏览器失败");
         tokenStore.addToken({
           id: tokenId,
           token: roleToken,
           name: meta.name,
-          server: meta.server,
+          server: "",
           wsUrl: "",
           importMethod: "bin",
+          ...(meta.roleId ? { roleId: meta.roleId } : {}),
         });
         result.added.push(meta.name);
       }

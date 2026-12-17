@@ -2139,6 +2139,7 @@ const syncBinsFromServer = async () => {
     const parts = [];
     if (result.added.length) parts.push(`新增 ${result.added.length} 个`);
     if (result.updated.length) parts.push(`更新 ${result.updated.length} 个`);
+    if (result.merged.length) parts.push(`合并重复 ${result.merged.length} 个`);
     if (result.failed.length) {
       parts.push(`失败 ${result.failed.length} 个`);
       console.error("服务器账号同步失败:", result.failed);
