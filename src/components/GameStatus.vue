@@ -707,7 +707,14 @@ onUnmounted(() => {
   margin: 0 var(--spacing-sm) var(--spacing-md) var(--spacing-sm);
   grid-column: 1 / -1;
   border-bottom: 1px solid var(--border-light);
-  overflow: auto;
+  /* 标签栏自身会横向滚动，这里不再套一层滚动（会出现多余滚动条/残影） */
+  min-width: 0;
+}
+
+/* 网格子项默认 min-width: auto：任一卡片内容不能收缩时会把整列撑宽、超出屏幕 */
+.game-status-container > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .section-tabs :deep(.n-tabs-pane-wrapper) {

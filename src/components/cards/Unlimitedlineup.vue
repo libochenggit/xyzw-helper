@@ -2455,6 +2455,7 @@ onMounted(() => {
 
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--spacing-sm);
   align-items: center;
 }
@@ -2972,6 +2973,7 @@ onMounted(() => {
 
 .team-selector {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--spacing-xs);
 }
 
@@ -3476,5 +3478,17 @@ onMounted(() => {
   font-size: var(--font-size-sm);
   text-align: center;
   padding: var(--spacing-lg);
+}
+
+/* 手机：属性标签不再固定 90px 宽，英雄信息可收缩，避免把卡片撑出屏幕 */
+@media (max-width: 640px) {
+  .hero-stats span {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .hero-info {
+    min-width: 0;
+  }
 }
 </style>
