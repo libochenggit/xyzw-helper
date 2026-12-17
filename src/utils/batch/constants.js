@@ -70,6 +70,7 @@ export const availableTasks = [
   { label: "一键购买梦境商品", value: "batchBuyDreamItems" },
   { label: "一键玄武赐福", value: "batchXuanwuBlessing" },
   { label: "抢十殿符咒", value: "nightmareCharmPurchase" },
+  { label: "逐鹿盐山竞猜", value: "batchApexGuess" },
 ];
 
 // 月度任务目标

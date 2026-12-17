@@ -3844,6 +3844,11 @@ const taskGroupDefinitions = [
     label: "十殿",
     tasks: ["nightmareCharmPurchase"],
   },
+  {
+    name: "apex",
+    label: "逐鹿盐山",
+    tasks: ["batchApexGuess"],
+  },
   { name: "baoku", label: "宝库", tasks: ["batchbaoku13", "batchbaoku45"] },
   {
     name: "weirdTower",
@@ -4826,6 +4831,7 @@ function getScheduledTask(taskName) {
     batchBuyDreamItems,
     batchXuanwuBlessing,
     nightmareCharmPurchase,
+    batchApexGuess,
   };
   return Object.hasOwn(tasks, taskName) ? tasks[taskName] : undefined;
 }
