@@ -227,7 +227,16 @@ export function createNodeTokenStore({ log = () => {} } = {}) {
     if (BATTLE_COMMANDS.has(cmd)) {
       params = { battleVersion: gameData.value.battleVersion, ...params };
     }
-    return conn.client.sendWithPromise(cmd, params, timeout);
+    try {
+      return await conn.client.sendWithPromise(cmd, params, timeout);
+    } catch (error) {
+      // 与浏览器端一致：「200400 操作太快」稍等重试一次
+      if (String(error?.message || error).includes("200400")) {
+        await new Promise((r) => setTimeout(r, 700));
+        return conn.client.sendWithPromise(cmd, params, timeout);
+      }
+      throw error;
+    }
   };
 
   const sendGetRoleInfo = async (tokenId, params = {}, retry = 0) => {

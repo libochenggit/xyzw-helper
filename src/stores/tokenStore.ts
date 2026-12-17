@@ -1046,6 +1046,7 @@ export const useTokenStore = defineStore("tokens", () => {
     cmd: string,
     params = {},
     timeout = 5000,
+    retryLeft = 1,
   ) => {
     const connection = wsConnections.value[tokenId];
     if (!connection || connection.status !== "connected") {
@@ -1085,6 +1086,18 @@ export const useTokenStore = defineStore("tokens", () => {
 
       return result;
     } catch (error) {
+      // 服务端限流「200400 操作太快」：多号并发时容易触发，稍等重试一次，避免整个号判失败
+      // （来自上游 PR #436 的 2886e1d）
+      if (retryLeft > 0 && String(error?.message || error).includes("200400")) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        return sendMessageWithPromise(
+          tokenId,
+          cmd,
+          params,
+          timeout,
+          retryLeft - 1,
+        );
+      }
       // 特殊日志：fight_starttower 错误
       if (cmd === "fight_starttower") {
         wsLogger.error(`🗼 [咸将塔] 爬塔请求失败 [${tokenId}]:`, error.message);
