@@ -1193,8 +1193,9 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
             break;
           }
 
-          // 🛡️ 大师场(level<=3) 保级逻辑: 如果在 40-50 边缘且快到结算时间 → 降频
-          if (arenaLevel > 0 && arenaLevel <= 3 && currentWeekRank >= 40 && currentWeekRank <= 50) {
+          // 🛡️ 大师/巅峰场(level>=5) 保级逻辑: rank 在保级边缘 → 降频
+          // level=1入门 2初级 3中级 4高级 5大师 6巅峰
+          if (arenaLevel >= 5 && currentWeekRank >= 40 && currentWeekRank <= 50) {
             const bjNow = new Date(Date.now() + 8 * 3600 * 1000);
             if (bjNow.getHours() >= 21) {
               addLog("INFO", "task", `[${token.name}] 🛡️ 大师场 rank=${currentWeekRank} 处于保级边缘(${arenaLevel})，降低战斗频率`, { taskId: task.id });
