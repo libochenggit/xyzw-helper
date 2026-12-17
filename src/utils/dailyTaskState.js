@@ -1,3 +1,8 @@
+import {
+  findInAsset,
+  isBundleManifest,
+  resolveBundleAssetUrl,
+} from "./cocosBundle.js";
 import { XYZW_RES_BASE } from "./gameEndpoints.js";
 const configsByVersion = new Map();
 const activeTokenRuns = new Set();
@@ -174,12 +179,7 @@ export async function loadDailyTaskConfig(
     throw new Error("服务器未提供有效的任务配置版本");
   if (!configsByVersion.has(version)) {
     const loading = (async () => {
-      const response = await fetchConfig(
-        `${XYZW_RES_BASE}/data/${version}/config.json`,
-        { signal: AbortSignal.timeout(30000) },
-      );
-      if (!response.ok) throw new Error("官方任务配置读取失败");
-      const config = await response.json();
+      const config = await fetchOfficialConfig(version, fetchConfig);
       return validateDailyTaskConfig(config);
     })();
     configsByVersion.set(version, loading);
@@ -192,6 +192,39 @@ export async function loadDailyTaskConfig(
     }
   }
   return configsByVersion.get(version);
+}
+
+/**
+ * 读取官方配置。游戏把配置放在 Cocos 远程资源包 remote/config/ 里：
+ * 先取资源包清单 config.<版本>.json，再按清单找到名为 config 的 JsonAsset（约 11MB）。
+ * 若清单地址直接返回的就是配置内容（旧格式），则直接使用。
+ * @param {string} version 服务器返回的 dataBundleVer
+ * @param {Function} fetchConfig fetch 实现
+ * @returns {Promise<object>} 含 DailyTaskConf 等表的配置对象
+ */
+async function fetchOfficialConfig(version, fetchConfig) {
+  const bundleBase = `${XYZW_RES_BASE}/remote/config`;
+  const manifestRes = await fetchConfig(
+    `${bundleBase}/config.${version}.json`,
+    {
+      signal: AbortSignal.timeout(30000),
+    },
+  );
+  if (!manifestRes.ok) throw new Error("官方任务配置读取失败");
+  const manifest = await manifestRes.json();
+  if (!isBundleManifest(manifest)) return manifest;
+
+  const assetUrl = resolveBundleAssetUrl(bundleBase, manifest, "config");
+  if (!assetUrl) throw new Error("官方任务配置读取失败：资源包里没有 config");
+  const assetRes = await fetchConfig(assetUrl, {
+    signal: AbortSignal.timeout(120000),
+  });
+  if (!assetRes.ok) throw new Error("官方任务配置读取失败");
+  const config = findInAsset(await assetRes.json(), (obj) =>
+    Boolean(obj.DailyTaskConf),
+  );
+  if (!config) throw new Error("官方任务配置读取失败：配置里没有每日任务表");
+  return config;
 }
 
 /**

@@ -201,3 +201,44 @@ test("an evicted failed config request cannot remove a newer cached request for 
   await loadDailyTaskConfig(store, "cache-race-a", fetchConfig);
   assert.equal(readsA, 2);
 });
+
+test("official config is resolved through the Cocos config bundle manifest", async () => {
+  const urls = [];
+  const store = {
+    async sendMessageWithPromise() {
+      return { dataBundleVer: "bundle-ver-1" };
+    },
+  };
+  const manifest = {
+    paths: { 0: ["towerc", 1], 9: ["config", 0] },
+    types: ["cc.JsonAsset", "cc.BufferAsset"],
+    uuids: Object.assign([], {
+      0: "6cuMcRQV9FaImesNpJbovG",
+      9: "7cuVHMuxpM/41XwmFGubmZ",
+    }),
+    importBase: "import",
+    versions: { import: [9, "52317", 0, "339ce"], native: [] },
+  };
+  const fetchConfig = async (url) => {
+    urls.push(url);
+    if (url.endsWith("/remote/config/config.bundle-ver-1.json")) {
+      return { ok: true, json: async () => manifest };
+    }
+    return {
+      ok: true,
+      json: async () => [
+        1,
+        0,
+        0,
+        [["cc.JsonAsset", ["_name", "json"], 1]],
+        [[0, "config", officialConfig()]],
+      ],
+    };
+  };
+  const config = await loadDailyTaskConfig(store, "a", fetchConfig);
+  assert.ok(config.tasks.length > 0);
+  assert.equal(
+    urls[1].replace(/^.*\/remote/, "/remote"),
+    "/remote/config/import/7c/7cb951cc-bb1a-4cff-8d57-c26146b9b999.52317.json",
+  );
+});

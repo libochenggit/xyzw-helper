@@ -13,8 +13,15 @@
  *   /api/xyzw-res     -> https://xxz-xyzw-res.hortorgames.com  （任务配置、图标等静态资源）
  */
 
-export const XYZW_GAME_HTTP_BASE = "/api/xyzw-game";
-export const XYZW_RES_BASE = "/api/xyzw-res";
+// 非浏览器环境（服务器端自动托管、node 测试）没有同源转发，直连官方地址
+const IN_BROWSER = typeof location !== "undefined" && Boolean(location.host);
+
+export const XYZW_GAME_HTTP_BASE = IN_BROWSER
+  ? "/api/xyzw-game"
+  : "https://xxz-xyzw.hortorgames.com";
+export const XYZW_RES_BASE = IN_BROWSER
+  ? "/api/xyzw-res"
+  : "https://xxz-xyzw-res.hortorgames.com";
 
 function sameOriginWsBase() {
   if (typeof location === "undefined" || !location.host) {
