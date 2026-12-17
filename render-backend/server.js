@@ -968,10 +968,26 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
 
   // 3️⃣ 循环开打（三重保护：门票 + 场次 + 时间 + 限流死循环）
   const SAFE_MAX = 100;
-  const MAX_FIGHTS_PER_TOKEN = 50;  // 实际有效上限（限流时 fightsDone-- 可能回退）
-  const TASK_TIMEOUT_MS = 10 * 60 * 1000;  // 整个竞技场任务最多跑 10 分钟
-  const MAX_CONSECUTIVE_RATE_LIMIT = 15;  // 连续限流 15 次就停这个 token
-  const startTime = Date.now();  // 记录开始时间
+  const MAX_FIGHTS_PER_TOKEN = 80;  // 硬上限（给冲TOP3留足空间）
+  const MAX_CONSECUTIVE_RATE_LIMIT = 20;  // 放宽到 20 次（限流缓解后）
+  const startTime = Date.now();
+
+  // ✨ 动态超时计算：根据 cron 时间窗口，北京时间 21:58 强制停
+  // cron 21:45 触发 → 能跑 13 分钟（21:45→21:58）
+  // 如果手动触发（非 21:45 时段），还是给 10 分钟兜底
+  const bjNowForTimeout = new Date(startTime + 8 * 3600 * 1000);
+  let deadlineMs;
+  if (bjNowForTimeout.getHours() === 21 && bjNowForTimeout.getMinutes() >= 40) {
+    // cron 时段（21:40-21:59），21:58 强制停
+    const bjDeadline = new Date(bjNowForTimeout);
+    bjDeadline.setMinutes(58);
+    bjDeadline.setSeconds(0);
+    deadlineMs = bjDeadline.getTime() - 8 * 3600 * 1000; // 转回 UTC
+  } else {
+    // 手动触发兜底 10 分钟
+    deadlineMs = startTime + 10 * 60 * 1000;
+  }
+  addLog("INFO", "task", `[${token.name}] ⏱️ 竞技场时间窗口: ${new Date(startTime + 8*3600*1000).toISOString().substring(11,16)} → ${new Date(deadlineMs + 8*3600*1000).toISOString().substring(11,16)} (共 ${Math.round((deadlineMs-startTime)/60000)} 分钟)`, { taskId: task.id });
 
   let fightsDone = 0;
   let wins = 0;
@@ -984,9 +1000,9 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
   let consecutiveErrors = 0;
 
   while (ticketsLeft > 0 && fightsDone < SAFE_MAX) {
-    // ✨ 时间硬上限保护：超过 10 分钟强制停
-    if (Date.now() - startTime > TASK_TIMEOUT_MS) {
-      addLog("WARN", "task", `[${token.name}] ⏰ 竞技场任务超时(>10min)，强制结束`, {
+    // ✨ 时间硬上限保护：动态 deadline（21:58 或手动触发 10 分钟）
+    if (Date.now() > deadlineMs) {
+      addLog("WARN", "task", `[${token.name}] ⏰ 竞技场时间到(21:58 结算前)，强制结束`, {
         taskId: task.id,
       });
       break;
@@ -1185,32 +1201,41 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
         const me = list.find((r) => String(r.roleId) === String(token.roleId));
         if (me) {
           currentWeekRank = Number(me.rank);
-          addLog("INFO", "task", `[${token.name}] 🏆 实时排名=${currentWeekRank}/${list.length}`, { taskId: task.id });
+          addLog("INFO", "task", `[${token.name}] 🏆 实时排名=${currentWeekRank}/${list.length} (场次 level=${arenaLevel})`, { taskId: task.id });
 
-          // 🎯 TOP 10 目标达成 → 立刻停
-          if (currentWeekRank <= 10) {
-            addLog("INFO", "task", `[${token.name}] 🎯 已进 TOP 10 (rank=${currentWeekRank})！停止抢分，保住排名`, { taskId: task.id });
-            break;
+          // 剩余时间判断（分钟）
+          const remainingMin = Math.max(0, Math.round((deadlineMs - Date.now()) / 60000));
+
+          // level=1入门 2初级 3中级 4高级 5大师 6巅峰
+          if (arenaLevel >= 5) {
+            // 🎯 大师/巅峰场: 目标 TOP 10，进了就停保住
+            if (currentWeekRank <= 10) {
+              addLog("INFO", "task", `[${token.name}] 🎯 大师/巅峰场已进 TOP 10 (rank=${currentWeekRank})！保住排名停止`, { taskId: task.id });
+              break;
+            }
+          } else {
+            // 🎯 中级/高级/初级场: 先冲 TOP 3，时间不够就 TOP 10
+            if (currentWeekRank <= 3) {
+              addLog("INFO", "task", `[${token.name}] 🎉 已进 TOP 3 (rank=${currentWeekRank})！停手保住`, { taskId: task.id });
+              break;
+            }
+            if (currentWeekRank <= 10 && remainingMin <= 2) {
+              // 剩余 ≤2 分钟，进了 TOP 10 就停（防止结算前被挤掉）
+              addLog("INFO", "task", `[${token.name}] 🎯 剩 ${remainingMin} 分钟，已进 TOP 10 (rank=${currentWeekRank})，停手保住`, { taskId: task.id });
+              break;
+            }
           }
 
           // 🛡️ 大师/巅峰场(level>=5) 保级逻辑: rank 在保级边缘 → 降频
-          // level=1入门 2初级 3中级 4高级 5大师 6巅峰
           if (arenaLevel >= 5 && currentWeekRank >= 40 && currentWeekRank <= 50) {
             const bjNow = new Date(Date.now() + 8 * 3600 * 1000);
             if (bjNow.getHours() >= 21) {
-              addLog("INFO", "task", `[${token.name}] 🛡️ 大师场 rank=${currentWeekRank} 处于保级边缘(${arenaLevel})，降低战斗频率`, { taskId: task.id });
+              addLog("INFO", "task", `[${token.name}] 🛡️ 大师场 rank=${currentWeekRank} 处于保级边缘，降低战斗频率`, { taskId: task.id });
               currentDelay = Math.min(currentDelay * 1.5, MAX_DELAY); // 变慢 1.5x
             }
           }
         }
       } catch {}
-
-      // ⏰ 21:58 之后强制停（北京时间，留 2 分钟等结算）
-      const bjTime = new Date(Date.now() + 8 * 3600 * 1000);
-      if (bjTime.getHours() >= 22 || (bjTime.getHours() === 21 && bjTime.getMinutes() >= 58)) {
-        addLog("INFO", "task", `[${token.name}] ⏰ 已到 ${bjTime.toISOString().substring(11, 16)}，结算前停止抢分`, { taskId: task.id });
-        break;
-      }
 
       // 每 5 场同步成功后，慢慢恢复间隔
       currentDelay = Math.max(1200, currentDelay - 300);
