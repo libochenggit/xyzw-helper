@@ -1,6 +1,10 @@
 <template>
   <div class="message-tester">
-    <n-card title="消息加解密测试" class="mb-4">
+    <PageHeader
+      title="消息测试"
+      description="向游戏发送命令、测试 BON 消息加解密（调试用）"
+    />
+    <n-card class="mb-4">
       <div class="space-y-4">
         <!-- 选择Token -->
         <div>
@@ -394,6 +398,7 @@
 import { AlertCircleOutline } from "@vicons/ionicons5";
 import { useMessage } from "naive-ui";
 import { computed, ref, watch } from "vue";
+import PageHeader from "@/components/Common/PageHeader.vue";
 import { selectedTokenId, useTokenStore } from "@/stores/tokenStore";
 
 const tokenStore = useTokenStore();
@@ -1038,7 +1043,6 @@ watch(
 <style scoped>
 .message-tester {
   max-width: 800px;
-  margin: 0 auto;
 }
 
 .message-item {

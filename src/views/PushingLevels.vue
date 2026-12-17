@@ -1,10 +1,6 @@
 <template>
   <div class="pushing-levels-page">
-    <div class="pl-header">
-      <div>
-        <h2>战斗推关</h2>
-        <p>主线推图</p>
-      </div>
+    <PageHeader title="主线推关" description="选择账号后批量推主线关卡">
       <div class="pl-header-actions">
         <n-switch v-model:value="autoContinue" size="small">
           <template #checked>自动继续</template>
@@ -19,7 +15,7 @@
         />
         <span class="retry-label">最大重试</span>
       </div>
-    </div>
+    </PageHeader>
 
     <!-- 账号列表（上方，勾选模式，4个一行，简洁） -->
     <n-card class="account-card-top" :content-style="{ padding: '12px 16px' }">
@@ -281,6 +277,7 @@ import {
   ref,
   watch,
 } from "vue";
+import PageHeader from "@/components/Common/PageHeader.vue";
 import { useTokenStore } from "@/stores/tokenStore";
 import { BOSS_NAMES } from "./boss_names.js";
 
@@ -1422,8 +1419,6 @@ onBeforeUnmount(() => {
 .pushing-levels-page {
   height: 100%;
   min-height: 0;
-  padding: 16px;
-  background: #f6f8fb;
   display: flex;
   flex-direction: column;
   gap: 12px;

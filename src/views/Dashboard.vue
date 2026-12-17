@@ -1,69 +1,83 @@
 <template>
   <div class="dashboard-page">
-    <!-- 主要内容 -->
-    <main class="dashboard-main">
-      <div class="main-container">
-        <!-- 欢迎区域 -->
-        <section class="welcome-section">
-          <div class="welcome-content">
-            <div class="welcome-text">
-              <h1>
-                欢迎回来，{{ tokenStore.selectedToken?.name || "游戏玩家" }}！
-              </h1>
-              <p>今天是 {{ currentDate }}，继续您的游戏管理之旅吧</p>
-            </div>
-            <div class="welcome-actions">
-              <n-button
-                type="primary"
-                size="large"
-                @click="router.push('/admin/game-features')"
-              >
-                进入游戏功能
-              </n-button>
-              <n-button size="large" @click="handleManageTokens">
-                管理Token
-              </n-button>
-            </div>
-          </div>
-        </section>
+    <PageHeader title="首页" :description="currentDate" />
 
-        <!-- 快速操作 -->
-        <section class="quick-actions-section">
-          <h2 class="section-title">快速操作</h2>
-          <div class="actions-grid">
-            <div
-              v-for="action in quickActions"
-              :key="action.id"
-              class="action-card"
-              @click="handleQuickAction(action)"
-            >
-              <div class="action-icon">
-                <component :is="action.icon" />
-              </div>
-              <div class="action-content">
-                <h3>{{ action.title }}</h3>
-                <p>{{ action.description }}</p>
-              </div>
-            </div>
+    <!-- 当前账号 -->
+    <section class="panel account-panel">
+      <div class="account-main">
+        <n-avatar
+          round
+          :size="52"
+          :src="tokenStore.selectedToken?.avatar || '/icons/xiaoyugan.png'"
+          fallback-src="/icons/xiaoyugan.png"
+        />
+        <div class="account-info">
+          <div class="account-name">
+            {{ tokenStore.selectedToken?.name || "未选择账号" }}
           </div>
-        </section>
+          <div class="account-meta">
+            <span v-if="tokenStore.selectedToken?.server" class="meta-item">
+              {{ tokenStore.selectedToken.server }}
+            </span>
+            <span class="meta-item status" :class="connectionStatus">
+              <i class="dot" />{{ connectionText }}
+            </span>
+            <span class="meta-item"
+              >共 {{ tokenStore.gameTokens.length }} 个账号</span
+            >
+          </div>
+        </div>
       </div>
-    </main>
+      <div class="account-actions">
+        <n-button type="primary" @click="openGame">
+          <template #icon><n-icon :component="GameController" /></template>
+          打开游戏
+        </n-button>
+        <n-button @click="router.push('/admin/game-features')">
+          游戏功能
+        </n-button>
+        <n-button @click="handleManageTokens">管理账号</n-button>
+      </div>
+    </section>
+
+    <!-- 常用入口 -->
+    <h2 class="section-title">常用入口</h2>
+    <div class="shortcut-grid">
+      <button
+        v-for="action in quickActions"
+        :key="action.id"
+        type="button"
+        class="panel shortcut"
+        @click="handleQuickAction(action)"
+      >
+        <span class="shortcut-icon">
+          <n-icon :component="action.icon" />
+        </span>
+        <span class="shortcut-text">
+          <span class="shortcut-title">{{ action.title }}</span>
+          <span class="shortcut-desc">{{ action.description }}</span>
+        </span>
+        <n-icon :component="ChevronForward" class="shortcut-arrow" />
+      </button>
+    </div>
   </div>
 </template>
 
 <script setup>
 import {
   Add,
-  CheckmarkCircle,
-  Cloud,
+  Archive,
+  ArrowUpCircle,
+  ChevronForward,
   Cube,
   GameController,
+  Layers,
 } from "@vicons/ionicons5";
 import lz4 from "lz4js";
 import { useMessage } from "naive-ui";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
+import PageHeader from "@/components/Common/PageHeader.vue";
 import useIndexedDB from "@/hooks/useIndexedDB";
 import { useTokenStore } from "@/stores/tokenStore";
 
@@ -196,40 +210,56 @@ const currentDate = computed(() => {
 const quickActions = ref([
   {
     id: 1,
-    icon: GameController,
-    title: "打开游戏",
-    description: "使用当前Token直接进入游戏",
-    action: "open-game",
-  },
-  {
-    id: 2,
     icon: Cube,
     title: "游戏功能",
-    description: "访问所有游戏功能模块",
+    description: "当前账号的日常、俱乐部、活动等功能",
     action: "game-features",
   },
   {
-    id: 3,
-    icon: Add,
-    title: "添加Token",
-    description: "快速添加新的游戏Token",
-    action: "add-token",
-  },
-  {
-    id: 4,
-    icon: CheckmarkCircle,
-    title: "批量任务",
-    description: "批量执行任务",
+    id: 2,
+    icon: Layers,
+    title: "批量日常",
+    description: "多个账号批量做日常、定时任务",
     action: "batch-daily-tasks",
   },
   {
+    id: 3,
+    icon: ArrowUpCircle,
+    title: "主线推关",
+    description: "批量推主线关卡",
+    action: "pushing-levels",
+  },
+  {
+    id: 4,
+    icon: Add,
+    title: "添加账号",
+    description: "扫码、手机号或 BIN 文件导入账号",
+    action: "add-token",
+  },
+  {
     id: 5,
-    icon: Cloud,
-    title: "WebSocket测试",
-    description: "测试WebSocket连接和游戏命令",
-    action: "websocket-test",
+    icon: Archive,
+    title: "备份恢复",
+    description: "导出或恢复全部账号与配置",
+    action: "backup",
   },
 ]);
+
+// 当前账号连接状态
+const connectionStatus = computed(() => {
+  const id = tokenStore.selectedToken?.id;
+  return id
+    ? tokenStore.getWebSocketStatus(id) || "disconnected"
+    : "disconnected";
+});
+const connectionText = computed(
+  () =>
+    ({
+      connected: "已连接",
+      connecting: "连接中",
+      error: "连接失败",
+    })[connectionStatus.value] || "未连接",
+);
 
 const handleManageTokens = () => {
   // 降噪
@@ -270,6 +300,12 @@ const handleQuickAction = (action) => {
       break;
     case "batch-daily-tasks":
       router.push("/admin/batch-daily-tasks");
+      break;
+    case "pushing-levels":
+      router.push("/admin/PushingLevels");
+      break;
+    case "backup":
+      router.push("/admin/backup");
       break;
   }
 };
@@ -319,302 +355,161 @@ onMounted(async () => {
 </script>
 
 <style scoped lang="scss">
-.dashboard-page {
-  min-height: 100vh;
-  background: var(--bg-secondary);
-}
-
-// 主要内容
-.dashboard-main {
-  padding: var(--spacing-xl);
-}
-
-.main-container {
-  max-width: 1400px;
-  margin: 0 auto;
-}
-
-// 欢迎区域
-.welcome-section {
-  background: linear-gradient(
-    135deg,
-    var(--primary-color) 0%,
-    var(--secondary-color) 100%
-  );
-  border-radius: var(--border-radius-xl);
-  padding: var(--spacing-2xl);
-  margin-bottom: var(--spacing-xl);
-  color: white;
-}
-
-.welcome-content {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--spacing-lg);
-}
-
-.welcome-text {
-  h1 {
-    font-size: var(--font-size-3xl);
-    font-weight: var(--font-weight-bold);
-    margin-bottom: var(--spacing-sm);
-  }
-
-  p {
-    font-size: var(--font-size-lg);
-    opacity: 0.9;
-    margin: 0;
-  }
-}
-
-.welcome-actions {
-  display: flex;
-  gap: var(--spacing-md);
-}
-
-// 统计区域
-.stats-section {
-  margin-bottom: var(--spacing-xl);
-}
-
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: var(--spacing-lg);
-}
-
-.stat-card {
+.panel {
   background: var(--bg-primary);
-  border-radius: var(--border-radius-large);
-  padding: var(--spacing-lg);
-  box-shadow: var(--shadow-light);
-  transition: all var(--transition-normal);
-
-  &:hover {
-    box-shadow: var(--shadow-medium);
-    transform: translateY(-2px);
-  }
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
 }
 
-.stat-icon {
-  width: 48px;
-  height: 48px;
-  margin-bottom: var(--spacing-md);
-
-  :deep(svg) {
-    width: 100%;
-    height: 100%;
-  }
+.account-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 20px;
 }
 
-.stat-number {
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-bold);
+.account-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.account-info {
+  min-width: 0;
+}
+
+.account-name {
+  font-size: 18px;
+  font-weight: 600;
   color: var(--text-primary);
-  margin-bottom: var(--spacing-xs);
+  overflow-wrap: anywhere;
 }
 
-.stat-label {
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-  margin-bottom: var(--spacing-xs);
+.account-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--text-tertiary);
 }
 
-.stat-change {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 
-  &.positive {
-    color: var(--success-color);
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-disabled);
   }
 
-  &.negative {
-    color: var(--error-color);
+  &.connected .dot {
+    background: var(--success-color);
+  }
+
+  &.connecting .dot {
+    background: var(--warning-color);
+  }
+
+  &.error .dot {
+    background: var(--error-color);
   }
 }
 
-// 快速操作区域
-.quick-actions-section {
-  margin-bottom: var(--spacing-xl);
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .section-title {
-  font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-  margin-bottom: var(--spacing-lg);
+  margin: 24px 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
-.actions-grid {
+.shortcut-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: var(--spacing-lg);
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
 }
 
-.action-card {
-  background: var(--bg-primary);
-  border-radius: var(--border-radius-large);
-  padding: var(--spacing-lg);
-  box-shadow: var(--shadow-light);
-  cursor: pointer;
-  transition: all var(--transition-normal);
-
-  &:hover {
-    box-shadow: var(--shadow-medium);
-    transform: translateY(-2px);
-  }
-}
-
-.action-icon {
-  width: 40px;
-  height: 40px;
-  color: var(--primary-color);
-  margin-bottom: var(--spacing-md);
-
-  :deep(svg) {
-    width: 100%;
-    height: 100%;
-  }
-}
-
-.action-content {
-  h3 {
-    font-size: var(--font-size-md);
-    font-weight: var(--font-weight-semibold);
-    color: var(--text-primary);
-    margin-bottom: var(--spacing-xs);
-  }
-
-  p {
-    color: var(--text-secondary);
-    font-size: var(--font-size-sm);
-    margin: 0;
-  }
-}
-
-// 最近活动区域
-.recent-activity-section {
-  background: var(--bg-primary);
-  border-radius: var(--border-radius-large);
-  padding: var(--spacing-xl);
-  box-shadow: var(--shadow-light);
-}
-
-.activity-header {
+.shortcut {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin-bottom: var(--spacing-lg);
-}
-
-.activity-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md);
-}
-
-.activity-item {
-  display: flex;
-  gap: var(--spacing-md);
-  padding: var(--spacing-md);
-  border-radius: var(--border-radius-medium);
-  transition: background var(--transition-fast);
+  gap: 14px;
+  width: 100%;
+  padding: 16px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
 
   &:hover {
-    background: var(--bg-tertiary);
+    border-color: var(--primary-color);
+    box-shadow: var(--shadow-light);
   }
 }
 
-.activity-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  display: flex;
+.shortcut-icon {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-
-  &.success {
-    background: rgba(24, 160, 88, 0.1);
-    color: var(--success-color);
-  }
-
-  &.warning {
-    background: rgba(240, 160, 32, 0.1);
-    color: var(--warning-color);
-  }
-
-  &.info {
-    background: rgba(32, 128, 240, 0.1);
-    color: var(--info-color);
-  }
-
-  :deep(svg) {
-    width: 16px;
-    height: 16px;
-  }
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  font-size: 20px;
+  background: var(--primary-color-light);
+  color: var(--primary-color);
 }
 
-.activity-content {
+.shortcut-text {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.activity-text {
+.shortcut-title {
+  font-size: 15px;
+  font-weight: 600;
   color: var(--text-primary);
-  font-size: var(--font-size-sm);
-  margin-bottom: var(--spacing-xs);
 }
 
-.activity-time {
+.shortcut-desc {
+  font-size: 13px;
   color: var(--text-tertiary);
-  font-size: var(--font-size-xs);
 }
 
-.empty-activity {
-  text-align: center;
-  padding: var(--spacing-xl) 0;
+.shortcut-arrow {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
 }
 
-// 响应式设计
-@media (max-width: 1024px) {
-  .welcome-content {
-    flex-direction: column;
-    text-align: center;
+@media (max-width: 640px) {
+  .account-panel {
+    padding: 16px;
   }
 
-  .stats-grid {
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  }
-}
-
-@media (max-width: 768px) {
-  .dashboard-main {
-    padding: var(--spacing-md);
-  }
-
-  .nav-menu {
-    display: none;
-  }
-
-  .welcome-section {
-    padding: var(--spacing-xl);
-  }
-
-  .welcome-text h1 {
-    font-size: var(--font-size-2xl);
-  }
-
-  .welcome-actions {
-    flex-direction: column;
+  .account-actions {
     width: 100%;
+
+    .n-button {
+      flex: 1;
+    }
   }
 
-  .stats-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .actions-grid {
+  .shortcut-grid {
     grid-template-columns: 1fr;
   }
 }

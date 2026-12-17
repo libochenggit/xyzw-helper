@@ -1,10 +1,7 @@
 <template>
   <div class="profile-page">
     <div class="container">
-      <div class="page-header">
-        <h1>个人资料</h1>
-        <p>管理您的账户信息和偏好设置</p>
-      </div>
+      <PageHeader title="个人资料" description="管理您的账户信息和偏好设置" />
 
       <h2>基本信息</h2>
       <a-card>
@@ -145,6 +142,7 @@
 import { useDialog, useMessage } from "naive-ui";
 import { onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
+import PageHeader from "@/components/Common/PageHeader.vue";
 import { useAuthStore } from "@/stores/auth";
 import { collectFullBackup, downloadBackupFile } from "@/utils/fullBackup";
 
@@ -295,34 +293,13 @@ onMounted(() => {
 
 <style scoped lang="scss">
 .profile-page {
-  min-height: 100dvh;
-  background: var(--bg-secondary);
-  padding: var(--spacing-xl) 0;
-  padding-bottom: calc(var(--spacing-md) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 .container {
   max-width: 800px;
-  margin: 0 auto;
-  padding: 0 var(--spacing-lg);
-}
-
-.page-header {
-  text-align: center;
-  margin-bottom: var(--spacing-2xl);
-
-  h1 {
-    font-size: var(--font-size-3xl);
-    font-weight: var(--font-weight-bold);
-    color: var(--text-primary);
-    margin-bottom: var(--spacing-sm);
-  }
-
-  p {
-    color: var(--text-secondary);
-    font-size: var(--font-size-lg);
-    margin: 0;
-  }
+  margin: 0;
+  padding: 0;
 }
 
 h2 {
@@ -379,10 +356,6 @@ h2 {
 }
 
 @media (max-width: 768px) {
-  .container {
-    padding: 0 var(--spacing-md);
-  }
-
   .info-card {
     padding: var(--spacing-lg);
   }

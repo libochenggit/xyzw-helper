@@ -1,10 +1,10 @@
 <template>
   <div class="backup-page">
     <div class="container">
-      <div class="page-header">
-        <h1>备份 / 恢复</h1>
-        <p>导出或恢复全部账号与配置，用于换浏览器 / 换设备</p>
-      </div>
+      <PageHeader
+        title="备份恢复"
+        description="导出或恢复全部账号与配置，用于换浏览器、换设备"
+      />
 
       <a-card>
         <div class="backup-items">
@@ -53,6 +53,7 @@
 <script setup>
 import { useDialog, useMessage } from "naive-ui";
 import { ref } from "vue";
+import PageHeader from "@/components/Common/PageHeader.vue";
 import { useGameRolesStore } from "@/stores/gameRoles";
 import { useLocalTokenStore } from "@/stores/localTokenManager";
 import {
@@ -154,34 +155,13 @@ const runRestore = async (data, mode) => {
 
 <style scoped lang="scss">
 .backup-page {
-  min-height: 100dvh;
-  background: var(--bg-secondary);
-  padding: var(--spacing-xl) 0;
-  padding-bottom: calc(var(--spacing-md) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 .container {
   max-width: 800px;
-  margin: 0 auto;
-  padding: 0 var(--spacing-lg);
-}
-
-.page-header {
-  text-align: center;
-  margin-bottom: var(--spacing-2xl);
-
-  h1 {
-    font-size: var(--font-size-3xl);
-    font-weight: var(--font-weight-bold);
-    color: var(--text-primary);
-    margin-bottom: var(--spacing-sm);
-  }
-
-  p {
-    color: var(--text-secondary);
-    font-size: var(--font-size-lg);
-    margin: 0;
-  }
+  margin: 0;
+  padding: 0;
 }
 
 .backup-items {
@@ -231,10 +211,6 @@ const runRestore = async (data, mode) => {
 }
 
 @media (max-width: 768px) {
-  .container {
-    padding: 0 var(--spacing-md);
-  }
-
   .backup-item {
     flex-direction: column;
     align-items: flex-start;

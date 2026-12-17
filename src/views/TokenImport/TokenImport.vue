@@ -1,17 +1,46 @@
 <template>
   <div class="token-import-page">
     <div class="container">
-      <!-- 页面头部 -->
-      <div class="page-header">
-        <div class="header-content">
-          <div class="header-top">
-            <img src="/icons/xiaoyugan.png" alt="XYZW" class="brand-logo" />
-            <!-- 主题切换按钮 -->
-            <ThemeToggle />
-          </div>
-          <h1>游戏Token管理</h1>
-        </div>
-      </div>
+      <PageHeader
+        title="Token管理"
+        :description="
+          tokenStore.hasTokens
+            ? `共 ${tokenStore.gameTokens.length} 个账号，点击账号可切换为当前账号`
+            : '还没有账号，先添加一个'
+        "
+      >
+        <n-button type="primary" @click="showImportForm = true">
+          <template #icon>
+            <NIcon>
+              <Add />
+            </NIcon>
+          </template>
+          添加Token
+        </n-button>
+        <n-button :loading="isSyncingServerBins" @click="syncBinsFromServer">
+          <template #icon>
+            <NIcon>
+              <Refresh />
+            </NIcon>
+          </template>
+          从服务器同步
+        </n-button>
+        <n-dropdown
+          v-if="tokenStore.hasTokens"
+          trigger="click"
+          :options="bulkOptions"
+          @select="handleBulkAction"
+        >
+          <n-button>
+            <template #icon>
+              <NIcon>
+                <Menu />
+              </NIcon>
+            </template>
+            批量操作
+          </n-button>
+        </n-dropdown>
+      </PageHeader>
 
       <!-- 限流等待提示 -->
       <NAlert
@@ -111,14 +140,11 @@
       <!-- Token列表 -->
       <div v-if="tokenStore.hasTokens" class="tokens-section">
         <div class="section-header">
-          <div class="section-main">
-            <div class="section-title-row">
-              <h2>我的Token列表 ({{ tokenStore.gameTokens.length }}个)</h2>
-              <n-radio-group v-model:value="viewMode" size="small">
-                <n-radio-button value="list">列表</n-radio-button>
-                <n-radio-button value="card">卡片</n-radio-button>
-              </n-radio-group>
-            </div>
+          <div class="toolbar-left">
+            <n-radio-group v-model:value="viewMode" size="small">
+              <n-radio-button value="list">列表</n-radio-button>
+              <n-radio-button value="card">卡片</n-radio-button>
+            </n-radio-group>
             <n-button-group size="small" class="sort-buttons">
               <n-button
                 @click="toggleSort('name')"
@@ -168,80 +194,23 @@
               清空
             </n-button>
             <n-button
-              type="warning"
+              size="small"
               :disabled="
                 multiGameSelectedTokenIds.size === 0 || isOpeningMultiGame
               "
               :loading="isOpeningMultiGame"
               @click="openSelectedGames"
             >
-              <template #icon>
-                <NIcon>
-                  <GameController />
-                </NIcon>
-              </template>
               批量进入游戏（{{ multiGameSelectedTokenIds.size }}）
             </n-button>
-            <n-button type="info" @click="openGame">
+            <n-button size="small" type="primary" @click="openGame">
               <template #icon>
                 <NIcon>
                   <GameController />
                 </NIcon>
               </template>
-              打开游戏
+              打开当前账号游戏
             </n-button>
-            <n-button
-              type="primary"
-              :loading="isSyncingServerBins"
-              @click="syncBinsFromServer"
-            >
-              <template #icon>
-                <NIcon>
-                  <Refresh />
-                </NIcon>
-              </template>
-              从服务器同步账号
-            </n-button>
-            <n-button type="success" @click="goToDashboard">
-              <template #icon>
-                <NIcon>
-                  <List />
-                </NIcon>
-              </template>
-              批量功能
-            </n-button>
-            <n-button type="warning" @click="goToPushingLevels">
-              <template #icon>
-                <NIcon>
-                  <Rocket />
-                </NIcon>
-              </template>
-              主线推关
-            </n-button>
-
-            <n-button
-              v-if="!showImportForm"
-              type="primary"
-              @click="showImportForm = true"
-            >
-              <template #icon>
-                <NIcon>
-                  <Add />
-                </NIcon>
-              </template>
-              添加Token
-            </n-button>
-
-            <n-dropdown :options="bulkOptions" @select="handleBulkAction">
-              <n-button>
-                <template #icon>
-                  <NIcon>
-                    <Menu />
-                  </NIcon>
-                </template>
-                批量操作
-              </n-button>
-            </n-dropdown>
           </div>
         </div>
 
@@ -759,10 +728,8 @@ import {
   EllipsisHorizontal,
   GameController,
   Home,
-  List,
   Menu,
   Refresh,
-  Rocket,
   Star,
   SyncCircle,
   TrashBin,
@@ -771,6 +738,7 @@ import lz4 from "lz4js";
 import { NAlert, NIcon, useDialog, useMessage } from "naive-ui";
 import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import PageHeader from "@/components/Common/PageHeader.vue";
 import useIndexedDB from "@/hooks/useIndexedDB";
 
 import { $emit } from "@/stores/events/index.ts";
@@ -1907,14 +1875,6 @@ const formatTime = (timestamp) => {
   return new Date(timestamp).toLocaleString("zh-CN");
 };
 
-const goToDashboard = () => {
-  router.push("/admin/batch-daily-tasks");
-};
-
-const goToPushingLevels = () => {
-  router.push("/admin/PushingLevels");
-};
-
 // ============ BIN 格式转换（来自 convertBin.mjs） ============
 
 function extractKey(bytes) {
@@ -2226,74 +2186,14 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 .token-import-page {
-  min-height: 100vh;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  padding: var(--spacing-xl) 0;
+  min-height: 100%;
 }
 
-/* 深色主题下的页面背景 */
-[data-theme="dark"] .token-import-page {
-  background: linear-gradient(135deg, #0f172a 0%, #1f2937 100%);
-}
-
+/* 全局 .container 会居中并加内边距，外壳已处理，这里铺满 */
 .container {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0 var(--spacing-lg);
-}
-
-.page-header {
-  text-align: center;
-  margin-bottom: var(--spacing-2xl);
-}
-
-.header-content {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--spacing-md);
-  color: white;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
-}
-
-.header-top {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-md);
-  position: relative;
-  width: 100%;
-  justify-content: center;
-}
-
-.theme-toggle {
-  position: absolute;
-  right: 0;
-  background: rgba(255, 255, 255, 0.2);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-}
-
-.brand-logo {
-  width: 64px;
-  height: 64px;
-  border-radius: var(--border-radius-medium);
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
-}
-
-.header-content h1 {
-  font-size: var(--font-size-3xl);
-  font-weight: var(--font-weight-bold);
+  max-width: none;
   margin: 0;
-  color: #ffffff;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-sm);
-  margin-top: var(--spacing-sm);
+  padding: 0;
 }
 
 .config-import-bar {
@@ -2436,7 +2336,7 @@ onUnmounted(() => {
 }
 
 [data-theme="dark"] .n-radio-button--checked {
-  background-color: rgba(16, 185, 129, 0.8) !important;
+  background-color: var(--primary-color) !important;
   color: #ffffff !important;
 }
 
@@ -2459,24 +2359,21 @@ onUnmounted(() => {
 
 .tokens-section {
   background: var(--bg-primary);
-  border-radius: var(--border-radius-xl);
-  padding: var(--spacing-xl);
-  box-shadow: var(--shadow-medium);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  padding: 0 16px 16px;
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - var(--spacing-2xl) * 4);
 }
 
 /* 深色主题下的列表区域背景 */
 [data-theme="dark"] .tokens-section {
-  background: rgba(45, 55, 72, 0.9);
-  color: #ffffff;
+  background: var(--bg-primary);
 }
 
 /* 深色主题下的固定头部 */
 [data-theme="dark"] .section-header {
-  background: rgba(45, 55, 72, 0.9);
-  border-bottom-color: rgba(255, 255, 255, 0.1);
+  background: var(--bg-primary);
 }
 
 .section-header {
@@ -2485,14 +2382,9 @@ onUnmounted(() => {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin-bottom: var(--spacing-xl);
-  position: sticky;
-  top: 0;
-  z-index: 10;
+  margin-bottom: 12px;
   background: var(--bg-primary);
-  padding: var(--spacing-lg) 0;
-  margin: -var(--spacing-xl) -var(--spacing-xl) var(--spacing-md);
-  padding: var(--spacing-xl);
+  padding: 12px 0;
   border-bottom: 1px solid var(--border-light);
 
   h2 {
@@ -2502,18 +2394,12 @@ onUnmounted(() => {
   }
 }
 
-.section-main {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--spacing-md);
-  min-width: 0;
-}
-
-.section-title-row {
+.toolbar-left {
   display: flex;
   align-items: center;
-  gap: var(--spacing-md);
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
 }
 
 .sort-buttons {
@@ -2893,10 +2779,6 @@ onUnmounted(() => {
 }
 
 @media (max-width: 768px) {
-  .container {
-    padding: 0 var(--spacing-md);
-  }
-
   .tokens-grid {
     grid-template-columns: 1fr;
   }
@@ -2909,14 +2791,6 @@ onUnmounted(() => {
     flex-direction: column;
     gap: var(--spacing-md);
     align-items: stretch;
-  }
-
-  .section-main {
-    width: 100%;
-  }
-
-  .section-title-row {
-    flex-wrap: wrap;
   }
 
   .header-actions {

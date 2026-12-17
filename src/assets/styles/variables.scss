@@ -3,7 +3,7 @@
   // 主题色
   --primary-color: #667eea;
   --primary-color-hover: #5a67d8;
-  --primary-color-light: #e6f7ff;
+  --primary-color-light: #eef0fd;
 
   // 辅助色
   --secondary-color: #764ba2;
@@ -86,6 +86,7 @@
 
 // 暗色主题
 [data-theme="dark"] {
+  --primary-color-light: rgba(102, 126, 234, 0.18);
   --text-primary: #ffffff;
   --text-secondary: #d1d5db;
   --text-tertiary: #9ca3af;

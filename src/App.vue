@@ -1,5 +1,5 @@
 <template>
-  <n-config-provider :theme="naiveTheme">
+  <n-config-provider :theme="naiveTheme" :theme-overrides="themeOverrides">
     <n-message-provider>
       <n-loading-bar-provider>
         <n-notification-provider>
@@ -30,6 +30,17 @@ const { isDark, initTheme, setupSystemThemeListener, updateReactiveState } =
 const naiveTheme = computed(() => {
   return isDark.value ? darkTheme : null;
 });
+
+// 全站统一主色（与 variables.scss 的 --primary-color 一致），按钮/开关/选中态都用它
+const themeOverrides = {
+  common: {
+    primaryColor: "#5a67d8",
+    primaryColorHover: "#6f7ce6",
+    primaryColorPressed: "#4c56c0",
+    primaryColorSuppl: "#6f7ce6",
+    borderRadius: "6px",
+  },
+};
 
 // 监听主题变化事件
 const handleThemeChange = () => {
@@ -77,7 +88,7 @@ onUnmounted(() => {
 <style>
 /* 主题变量 */
 :root {
-  --app-background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  --app-background: #f4f6f9;
   --text-color: #333;
   --text-secondary: #666;
   --text-tertiary: #999;
@@ -87,7 +98,7 @@ onUnmounted(() => {
 
 /* 深色主题变量 */
 .dark {
-  --app-background: linear-gradient(135deg, #2d3748 0%, #4a5568 100%);
+  --app-background: #111827;
   --text-color: #ffffff !important;
   --text-secondary: #cbd5e0 !important;
   --text-tertiary: #a0aec0 !important;

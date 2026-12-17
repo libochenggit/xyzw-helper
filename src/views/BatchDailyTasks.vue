@@ -4,135 +4,73 @@
       <!-- Left Column -->
       <div class="left-column">
         <!-- Header -->
-        <div
-          class="page-header"
-          style="
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 12px;
-          "
-        >
-          <div style="display: flex; align-items: center; gap: 16px">
-            <h2>批量日常任务</h2>
-            <div
-              style="
-                display: flex;
-                align-items: center;
-                gap: 12px;
-                padding: 8px 12px;
-                background-color: #f8f9fa;
-                border-radius: 8px;
-                border: 1px solid #e9ecef;
-              "
-            >
-              <div style="font-size: 14px; color: #495057">
-                共 {{ scheduledTasks.length }} 个定时任务
-              </div>
-              <div
-                v-if="shortestCountdownTask"
-                style="font-size: 14px; font-weight: 500; color: #1677ff"
-              >
-                即将执行：{{ shortestCountdownTask.task.name }} ({{
+        <PageHeader title="批量日常">
+          <template #description>
+            共 {{ scheduledTasks.length }} 个定时任务
+            <template v-if="shortestCountdownTask">
+              · 即将执行：<span class="next-task"
+                >{{ shortestCountdownTask.task.name }}（{{
                   shortestCountdownTask.countdown.formatted
-                }})
-              </div>
-              <div v-else style="font-size: 14px; color: #6c757d">
-                暂无定时任务
-              </div>
-              <div style="display: flex; gap: 8px">
-                <n-button type="primary" size="small" @click="openTaskModal">
-                  新增定时任务
-                </n-button>
-                <n-button size="small" @click="showTasksModal = true">
-                  查看定时任务
-                </n-button>
-                <n-button size="small" @click="exportConfig">
-                  导出配置
-                </n-button>
-                <n-upload
-                  :show-file-list="false"
-                  accept=".json"
-                  :custom-request="importConfig"
-                >
-                  <n-button size="small">导入配置</n-button>
-                </n-upload>
-              </div>
-              <div
-                class="setting-item"
-                style="
-                  flex-direction: row;
-                  justify-content: space-between;
-                  align-items: center;
-                "
+                }}）</span
               >
-                <label class="setting-label">黑市采购清单配置</label>
-                <n-button size="small" @click="openBlackMarketPurchaseModal">
-                  点击配置
-                </n-button>
-              </div>
-              <div
-                class="setting-item"
-                style="
-                  flex-direction: row;
-                  justify-content: space-between;
-                  align-items: center;
-                "
-              >
-                <label class="setting-label">十殿自动挑战</label>
-                <n-button
-                  size="small"
-                  :disabled="isRunning"
-                  @click="showNightmareConfig = true"
-                >
-                  十殿配置
-                </n-button>
-              </div>
-            </div>
-          </div>
-          <div
-            style="
-              display: flex;
-              align-items: center;
-              gap: 12px;
-              padding: 8px 12px;
-              background-color: #f8f9fa;
-              border-radius: 8px;
-              border: 1px solid #e9ecef;
-            "
+            </template>
+          </template>
+          <n-button
+            type="primary"
+            @click="startBatch"
+            :disabled="isRunning || selectedTokens.length === 0"
           >
-            <n-button
-              type="primary"
-              @click="startBatch"
-              :disabled="isRunning || selectedTokens.length === 0"
-              size="medium"
-            >
-              {{ isRunning ? "执行中..." : "开始执行" }}
+            {{ isRunning ? "执行中..." : "开始执行" }}
+          </n-button>
+          <n-button
+            @click="stopBatch"
+            :disabled="!isRunning"
+            :type="isRunning ? 'error' : 'default'"
+          >
+            停止
+          </n-button>
+          <n-button @click="openBatchSettings">
+            <template #icon>
+              <n-icon>
+                <Settings />
+              </n-icon>
+            </template>
+            设置
+          </n-button>
+        </PageHeader>
+
+        <!-- 定时任务与配置 -->
+        <div class="batch-toolbar">
+          <div class="toolbar-group">
+            <span class="toolbar-label">定时任务</span>
+            <n-button size="small" @click="openTaskModal">新增</n-button>
+            <n-button size="small" @click="showTasksModal = true">
+              查看全部
             </n-button>
-            <n-button
-              @click="stopBatch"
-              :disabled="!isRunning"
-              type="error"
-              size="medium"
-            >
-              停止
-            </n-button>
-            <n-button
-              @click="openTemplateManagerModal"
-              type="info"
-              size="medium"
-            >
+          </div>
+          <div class="toolbar-group">
+            <span class="toolbar-label">配置</span>
+            <n-button size="small" @click="openTemplateManagerModal">
               任务模板
             </n-button>
-            <n-button @click="openBatchSettings" type="default" size="medium">
-              <template #icon>
-                <n-icon>
-                  <Settings />
-                </n-icon>
-              </template>
-              设置
+            <n-button size="small" @click="openBlackMarketPurchaseModal">
+              黑市采购清单
             </n-button>
+            <n-button
+              size="small"
+              :disabled="isRunning"
+              @click="showNightmareConfig = true"
+            >
+              十殿配置
+            </n-button>
+            <n-button size="small" @click="exportConfig">导出配置</n-button>
+            <n-upload
+              :show-file-list="false"
+              accept=".json"
+              :custom-request="importConfig"
+            >
+              <n-button size="small">导入配置</n-button>
+            </n-upload>
           </div>
         </div>
 
@@ -3123,8 +3061,8 @@
 
 <script setup>
 import { Settings } from "@vicons/ionicons5";
-
 import { useMessage } from "naive-ui";
+
 // Import required dependencies
 import {
   computed,
@@ -3136,6 +3074,7 @@ import {
   ref,
   watch,
 } from "vue";
+import PageHeader from "@/components/Common/PageHeader.vue";
 import NightmareConfigModal from "@/components/Nightmare/NightmareConfigModal.vue";
 import { $emit } from "@/stores/events/index.ts";
 import { gameTokens, tokenGroups, useTokenStore } from "@/stores/tokenStore";
@@ -6589,10 +6528,38 @@ const stopBatch = () => {
 
 <style scoped>
 .batch-daily-tasks {
-  padding: 20px;
-  height: 100vh;
+  /* 外壳内容区上下各 24px 内边距 */
+  height: calc(100vh - 48px);
   box-sizing: border-box;
   overflow: hidden;
+}
+
+.batch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+}
+
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.toolbar-label {
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+.next-task {
+  color: var(--primary-color);
+  font-weight: 500;
 }
 
 .main-layout {
@@ -6615,13 +6582,6 @@ const stopBatch = () => {
   display: flex;
   flex-direction: column;
   height: 700px;
-}
-
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
 }
 
 .token-item {
@@ -6835,7 +6795,7 @@ const stopBatch = () => {
   }
 }
 
-@media (max-width: 992px) {
+@media (max-width: 1023px) {
   .batch-daily-tasks {
     height: auto;
     overflow: visible;
@@ -6866,10 +6826,8 @@ const stopBatch = () => {
 
 @media (max-width: 768px) {
   .batch-daily-tasks {
-    padding: 12px;
-    height: 100vh;
-    overflow-y: auto;
-    overflow-x: hidden;
+    height: auto;
+    overflow: visible;
   }
 
   .main-layout {
@@ -6889,17 +6847,6 @@ const stopBatch = () => {
     height: auto;
     width: 100%;
     flex: none;
-  }
-
-  .page-header {
-    flex-direction: column;
-    gap: 12px;
-    align-items: stretch;
-  }
-
-  .page-header .actions {
-    display: flex;
-    gap: 8px;
   }
 
   .log-card {

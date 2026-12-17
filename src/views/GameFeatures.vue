@@ -1,27 +1,16 @@
 <template>
   <div class="game-features-page">
-    <!-- 页面头部 -->
-    <div class="page-header">
-      <div class="container">
-        <div class="header-content">
-          <div class="header-left">
-            <h1 class="page-title">游戏功能</h1>
-            <p class="page-subtitle">
-              {{ tokenStore.selectedToken?.name || "未选择Token" }}
-            </p>
-          </div>
-
-          <div class="header-actions">
-            <div class="connection-status" :class="connectionStatus">
-              <n-icon>
-                <CloudDone />
-              </n-icon>
-              <span>{{ connectionStatusText }}</span>
-            </div>
-          </div>
-        </div>
+    <PageHeader
+      title="游戏功能"
+      :description="tokenStore.selectedToken?.name || '未选择账号'"
+    >
+      <div class="connection-status" :class="connectionStatus">
+        <n-icon>
+          <CloudDone />
+        </n-icon>
+        <span>{{ connectionStatusText }}</span>
       </div>
-    </div>
+    </PageHeader>
 
     <!-- 反馈提示区域 -->
     <div v-if="showFeedback" class="feedback-section" />
@@ -68,6 +57,7 @@ import { CloudDone } from "@vicons/ionicons5";
 import { useMessage } from "naive-ui";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import PageHeader from "@/components/Common/PageHeader.vue";
 import { useTokenStore } from "@/stores/tokenStore";
 
 const router = useRouter();
@@ -227,49 +217,17 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 .game-features-page {
-  min-height: 100dvh;
-  background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
-  padding-bottom: calc(var(--spacing-md) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
-/* 深色主题下背景 */
-[data-theme="dark"] .game-features-page {
-  background: linear-gradient(135deg, #0f172a 0%, #1f2937 100%);
-}
-
-// 页面头部
-.page-header {
-  background: var(--bg-primary);
-  border-bottom: 1px solid var(--border-light);
-  padding: var(--spacing-lg) 0;
-}
-
+/* 全局 .container 会居中并加内边距，外壳已处理，这里铺满 */
 .container {
-  max-width: 1400px;
-  margin: 0 auto;
-  padding: 0 var(--spacing-lg);
+  max-width: none;
+  margin: 0;
+  padding: 0;
 }
 
 @media (max-width: 768px) {
-  .container {
-    padding: 0 var(--spacing-md);
-  }
-
-  .page-header {
-    padding: var(--spacing-md) 0;
-    margin-bottom: var(--spacing-md);
-
-    .header-content {
-      flex-direction: column;
-      gap: var(--spacing-sm);
-      text-align: center;
-    }
-
-    .page-title {
-      font-size: var(--font-size-xl);
-    }
-  }
-
   .features-grid-section {
     padding: var(--spacing-md) 0;
   }
@@ -333,7 +291,7 @@ onUnmounted(() => {
 
 // 功能模块网格
 .features-grid-section {
-  padding: var(--spacing-xl) 0;
+  padding: 0 0 var(--spacing-lg);
 }
 
 .features-grid {
