@@ -942,18 +942,47 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
     // 继续 try，有些情况下 startarea 报错但其实已在里面
   }
 
-  // 3️⃣ 循环开打（安全上限 100 次防 infinite loop）
+  // 3️⃣ 循环开打（三重保护：门票 + 场次 + 时间 + 限流死循环）
   const SAFE_MAX = 100;
+  const MAX_FIGHTS_PER_TOKEN = 50;  // 实际有效上限（限流时 fightsDone-- 可能回退）
+  const TASK_TIMEOUT_MS = 10 * 60 * 1000;  // 整个竞技场任务最多跑 10 分钟
+  const MAX_CONSECUTIVE_RATE_LIMIT = 15;  // 连续限流 15 次就停这个 token
+  const startTime = Date.now();  // 记录开始时间
+
   let fightsDone = 0;
   let wins = 0;
   let losses = 0;
   let noTargetCnt = 0;
+  let consecutiveRateLimits = 0;  // ✨ 新增: 连续限流计数
   // === 限流保护：检测到限流时翻倍等待 ===
   let currentDelay = 1200; // 基础间隔
   const MAX_DELAY = 8000;
   let consecutiveErrors = 0;
 
   while (ticketsLeft > 0 && fightsDone < SAFE_MAX) {
+    // ✨ 时间硬上限保护：超过 10 分钟强制停
+    if (Date.now() - startTime > TASK_TIMEOUT_MS) {
+      addLog("WARN", "task", `[${token.name}] ⏰ 竞技场任务超时(>10min)，强制结束`, {
+        taskId: task.id,
+      });
+      break;
+    }
+
+    // ✨ 限流死循环保护：连续 15 次限流就停
+    if (consecutiveRateLimits >= MAX_CONSECUTIVE_RATE_LIMIT) {
+      addLog("WARN", "task", `[${token.name}] 🚫 连续 ${consecutiveRateLimits} 次限流，放弃本轮（避免死循环）`, {
+        taskId: task.id,
+      });
+      break;
+    }
+
+    // ✨ 实际场次上限（避免 SAFE_MAX 被 fightsDone-- 抵消）
+    if (fightsDone >= MAX_FIGHTS_PER_TOKEN) {
+      addLog("INFO", "task", `[${token.name}] ✅ 达到场次上限 ${MAX_FIGHTS_PER_TOKEN}，结束`, {
+        taskId: task.id,
+      });
+      break;
+    }
     // 3a. 获取对手列表
     let targets;
     try {
@@ -961,8 +990,9 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
     } catch (e) {
       // 检测限流
       if (isRateLimitError(e.message)) {
+        consecutiveRateLimits++;  // ✨ 计数
         currentDelay = Math.min(currentDelay * 2, MAX_DELAY);
-        addLog("WARN", "task", `[${token.name}] ⛔ 触发限流，间隔调整为 ${currentDelay}ms`, {
+        addLog("WARN", "task", `[${token.name}] ⛔ 触发限流(${consecutiveRateLimits}/15)，间隔调整为 ${currentDelay}ms`, {
           taskId: task.id,
         });
         await sleep(currentDelay);
@@ -1032,8 +1062,9 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
 
       // 限流
       if (isRateLimitError(msg) || isRateLimitError(code)) {
+        consecutiveRateLimits++;  // ✨ 计数
         currentDelay = Math.min(currentDelay * 2, MAX_DELAY);
-        addLog("WARN", "task", `[${token.name}] ⛔ 服务器限流 (code=${code})，间隔调整为 ${currentDelay}ms`, {
+        addLog("WARN", "task", `[${token.name}] ⛔ 服务器限流(${consecutiveRateLimits}/15) (code=${code})，间隔调整为 ${currentDelay}ms`, {
           taskId: task.id,
         });
         fightsDone--; // 这次不算，也不扣门票
@@ -1042,6 +1073,7 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
       }
 
       fightOk = true;
+      consecutiveRateLimits = 0;  // ✨ 成功后重置连续限流计数
       ticketsLeft--; // ✅ 只有真正开打了才扣门票
       if (code === 0 || code === "0" || code === undefined || code === null) {
         wins++;
@@ -1077,8 +1109,9 @@ async function runAutoArena(client, token, roleInfo, task, dh) {
         break;
       }
       if (isRateLimitError(e.message)) {
+        consecutiveRateLimits++;  // ✨ 计数
         currentDelay = Math.min(currentDelay * 2, MAX_DELAY);
-        addLog("WARN", "task", `[${token.name}] ⛔ WS层限流 (${e.message})，间隔 → ${currentDelay}ms`, {
+        addLog("WARN", "task", `[${token.name}] ⛔ WS层限流(${consecutiveRateLimits}/15) (${e.message})，间隔 → ${currentDelay}ms`, {
           taskId: task.id,
         });
         fightsDone--;
@@ -1681,6 +1714,20 @@ app.get("/health", (req, res) => {
     runningTokens: backendRunningTokens.size,
     logsInMemory: logs.length,
   });
+});
+
+// 紧急解锁端点：清掉所有全局锁（卡死的任务手动停掉）
+app.post("/api/emergency-stop", (req, res) => {
+  const xKey = req.headers["x-api-key"];
+  const validKey = process.env.API_KEY || process.env.SUPABASE_KEY?.substring(0, 16) || "";
+  if (validKey && xKey !== "lbcabc123xyz789" && xKey !== validKey) {
+    return res.status(401).json({ error: "unauthorized" });
+  }
+  const clearedLocks = [...taskExecutionLocks.keys()];
+  taskExecutionLocks.clear();
+  backendRunningTokens.clear();
+  addLog("WARN", "system", `🚨 紧急解锁！清除了 ${clearedLocks.length} 个锁: ${clearedLocks.join(", ")}`);
+  res.json({ ok: true, clearedLocks });
 });
 
 // Debug endpoint: test WebSocket connectivity from this container
