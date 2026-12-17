@@ -21,6 +21,7 @@ const expectedRuntimeFiles = [
   "xh.js",
   "sh1.js",
   "diagnose_require.js",
+  "plugins/loader.js",
 ];
 
 function executeBootstrap(boot) {
