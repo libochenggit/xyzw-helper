@@ -15,8 +15,51 @@ export default {
       return new Response(null, { headers: corsHeaders });
     }
 
+    // WebSocket 代理（与 vite.config.js server.proxy、src/utils/gameEndpoints.js 对应）
+    // 游戏长连接必须原样透传 Upgrade 握手，因此单独处理，不走下面的 HTTP 代理逻辑
+    const wsProxies = [
+      {
+        prefix: "/api/xyzw-new-ws",
+        target: "wss://xxz-xyzw-new.hortorgames.com",
+      },
+      {
+        prefix: "/api/xyzw-ws",
+        target: "wss://xxz-xyzw.hortorgames.com",
+      },
+    ].sort((a, b) => b.prefix.length - a.prefix.length);
+
+    const wsProxy = wsProxies.find((p) => url.pathname.startsWith(p.prefix));
+
+    if (wsProxy) {
+      const targetUrl = new URL(wsProxy.target);
+      targetUrl.pathname =
+        url.pathname.slice(wsProxy.prefix.length) || "/";
+      targetUrl.search = url.search;
+
+      try {
+        return await fetch(new Request(targetUrl.toString(), request));
+      } catch (e) {
+        return new Response(JSON.stringify({ error: e.message }), {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    }
+
     // Proxy configuration
     const proxies = [
+      // 游戏 HTTP 接口（登录鉴权、角色列表等）
+      {
+        prefix: "/api/xyzw-game",
+        target: "https://xxz-xyzw.hortorgames.com",
+        headers: {},
+      },
+      // 游戏静态资源（任务配置、图标等）
+      {
+        prefix: "/api/xyzw-res",
+        target: "https://xxz-xyzw-res.hortorgames.com",
+        headers: {},
+      },
       {
         prefix: "/api/hortor-ucenter",
         target: "https://comb-platform.hortorgames.com",
