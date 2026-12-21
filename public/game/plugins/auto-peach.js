@@ -688,10 +688,12 @@
                         STATE.deployAfterRevivePending = false;
                     }
                 } else if (CONFIG.strategy.autoOpenDeploy && !STATE.deployReady && !STATE.deployPending) {
-                    // 首次进场：蟠桃园要求先布阵才能进场，先提交主阵容，成功后自动进场
-                    triggerAutoDeploy(mod, "首次进场，自动布阵并进场", now, true);
-                    refreshUIPanel();
-                    return;
+                    // 首次进场：蟠桃园要求先布阵才能进场，先提交主阵容；
+                    // 是否自动进场仍遵循 autoEnter 配置，未触发布阵（冷却/模块缺失）时回落原进场逻辑
+                    if (triggerAutoDeploy(mod, "首次进入场景，自动布阵", now, CONFIG.strategy.autoEnter)) {
+                        refreshUIPanel();
+                        return;
+                    }
                 }
                 triggerEnterBattle(mod, false);
                 refreshUIPanel();

@@ -255,6 +255,14 @@ const api = async (path, options = {}) => {
   if (res.status === 502 || res.status === 504) {
     throw new Error("托管服务未运行，请检查服务器上的 xyzw-automation 服务");
   }
+  // 静态托管（如 Cloudflare Pages）会把未匹配的接口路径回落成 index.html，
+  // 返回 200 + HTML。此时不能当成成功响应，否则页面看起来“点击无反应”。
+  const contentType = res.headers.get("content-type") || "";
+  if (!contentType.includes("application/json")) {
+    throw new Error(
+      "托管服务未运行：仓库已移除 automation 后端，纯前端部署下该功能不可用",
+    );
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`);
   return data;
