@@ -58,7 +58,7 @@
       file: "battle-overlay.js",
       name: "战斗透视（锁头）",
       desc: "战斗中在武将身上标出骨骼、节点和头板，右上角面板可开关各项",
-      defaultOn: true,
+      defaultOn: false,
     },
   ];
 

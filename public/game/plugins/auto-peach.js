@@ -687,6 +687,11 @@
                         triggerAutoDeploy(mod, "复活倒计时结束，自动布阵并进场", now, true, true);
                         STATE.deployAfterRevivePending = false;
                     }
+                } else if (CONFIG.strategy.autoOpenDeploy && !STATE.deployReady && !STATE.deployPending) {
+                    // 首次进场：蟠桃园要求先布阵才能进场，先提交主阵容，成功后自动进场
+                    triggerAutoDeploy(mod, "首次进场，自动布阵并进场", now, true);
+                    refreshUIPanel();
+                    return;
                 }
                 triggerEnterBattle(mod, false);
                 refreshUIPanel();
