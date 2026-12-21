@@ -16,15 +16,16 @@ export default {
     }
 
     // WebSocket 代理（与 vite.config.js server.proxy、src/utils/gameEndpoints.js 对应）
-    // 游戏长连接必须原样透传 Upgrade 握手，因此单独处理，不走下面的 HTTP 代理逻辑
+    // Cloudflare Workers 不能用 wss:// 构造请求：必须用 https:// 目标并保留 Upgrade: websocket 头，
+    // 由原请求透传握手，返回的 101 响应才能升级成 WebSocket
     const wsProxies = [
       {
         prefix: "/api/xyzw-new-ws",
-        target: "wss://xxz-xyzw-new.hortorgames.com",
+        target: "https://xxz-xyzw-new.hortorgames.com",
       },
       {
         prefix: "/api/xyzw-ws",
-        target: "wss://xxz-xyzw.hortorgames.com",
+        target: "https://xxz-xyzw.hortorgames.com",
       },
     ].sort((a, b) => b.prefix.length - a.prefix.length);
 
