@@ -168,10 +168,7 @@ const TASK_DEFINITIONS = {
   },
   fillHangup: {
     name: "一键加钟（补挂机时间）",
-    // 循环发最多 10 次加钟命令（游戏服务器有上限，循环到服务器返回已满为止）
-    loop: true,
-    maxLoop: 10,
-    commands: [{ cmd: "system_mysharecallback", params: { isSkipShareCard: true, type: 2 } }],
+    handler: "fillHangup",
   },
   topUpFish: {
     name: "一键钓鱼补齐次数",
@@ -564,6 +561,8 @@ async function executeTask(task, isManual = false) {
             await runGachaDaily(client, token, roleInfo, task, dh);
           } else if (dh.handler === "dailyBundle") {
             await runDailyBundle(client, token, roleInfo, task);
+          } else if (dh.handler === "fillHangup") {
+            await runFillHangup(client, token, task);
           } else {
             addLog("WARN", "task", `未知 handler: ${dh.handler}，跳过`, {
               taskId: task.id,
@@ -677,6 +676,113 @@ async function logToDb(taskId, taskName, tokenName, taskType, status, message) {
   }
 }
 
+/**
+ * fillHangup handler — 一键加钟（补挂机时间）
+ *
+ * 先读 role_getroleinfo 获取挂机槽位状态,算出需要补几个空槽位,
+ * 只补空槽位,加完再读服务器状态验证。
+ * 与前端 dailyTaskState.js 的 fillHangUpTime 逻辑一致。
+ */
+const HANG_UP_HELP_SLOTS = 4;
+async function runFillHangup(client, token, task) {
+  const tag = `[${token.name}]`;
+  const logInfo = (msg) => addLog("INFO", "task", `${tag} ${msg}`, { taskId: task.id });
+  const logWarn = (msg) => addLog("WARN", "task", `${tag} ${msg}`, { taskId: task.id });
+  const logError = (msg) => addLog("ERROR", "task", `${tag} ${msg}`, { taskId: task.id });
+
+  // 1. 先读服务器挂机状态
+  let roleData;
+  try {
+    roleData = await client.sendWithPromise("role_getroleinfo", {}, 10000);
+  } catch (e) {
+    logError(`获取角色信息失败: ${e.message}`);
+    await logToDb(task.id, task.name, token.name, "fillHangup", "error", `获取角色信息失败: ${e.message}`);
+    return;
+  }
+  await sleep(300);
+
+  const role = roleData?.role || roleData;
+  const hangUp = role?.hangUp;
+  const helpers = hangUp?.helpFriend;
+  const serverTime = client.serverTime || Date.now();
+
+  if (!Array.isArray(helpers)) {
+    logError("服务器返回的挂机槽位数据异常,跳过加钟");
+    await logToDb(task.id, task.name, token.name, "fillHangup", "error", "挂机槽位数据异常");
+    return;
+  }
+
+  // 2. 计算空槽位数(与前端 getHangUpState 一致)
+  let elapsed = Math.max(serverTime / 1000 - (hangUp?.checkTime || 0), 0);
+  let active = 0;
+  for (const helper of helpers) {
+    if (elapsed >= (helper?.helpTime || 0)) elapsed -= helper.helpTime;
+    else active++;
+  }
+  const remaining = HANG_UP_HELP_SLOTS - active;
+
+  logInfo(`服务器挂机槽位 ${active}/${HANG_UP_HELP_SLOTS},需要补 ${remaining} 次`);
+  await logToDb(task.id, task.name, token.name, "fillHangup", "info", `槽位 ${active}/${HANG_UP_HELP_SLOTS},补 ${remaining} 次`);
+
+  if (remaining <= 0) {
+    logInfo("挂机槽位已满,跳过加钟");
+    return;
+  }
+
+  // 3. 只补空槽位次数
+  let success = 0, fail = 0;
+  for (let i = 0; i < remaining; i++) {
+    try {
+      await client.sendWithPromise(
+        "system_mysharecallback",
+        { isSkipShareCard: true, type: 2 },
+        8000,
+      );
+      success++;
+      logInfo(`加钟 ${i + 1}/${remaining}: OK`);
+    } catch (e) {
+      // 游戏服返回槽位已满类错误 → 停止循环(已经补满了)
+      const msg = e.message || "";
+      const isGameFullError = /已满|max|full|helpFriend.*max|4000\d+/i.test(msg);
+      if (isGameFullError) {
+        logInfo(`加钟 ${i + 1}/${remaining}: 服务器返回已满,停止循环`);
+        break;
+      }
+      fail++;
+      logWarn(`加钟 ${i + 1}/${remaining}: ${msg.substring(0, 80)}`);
+    }
+    await sleep(500);
+  }
+
+  // 4. 加完再验证
+  try {
+    await sleep(1000);
+    const verifyData = await client.sendWithPromise("role_getroleinfo", {}, 10000);
+    const vRole = verifyData?.role || verifyData;
+    const vHelpers = vRole?.hangUp?.helpFriend || [];
+    let vElapsed = Math.max(serverTime / 1000 - (vRole?.hangUp?.checkTime || 0), 0);
+    let vActive = 0;
+    for (const h of vHelpers) {
+      if (vElapsed >= (h?.helpTime || 0)) vElapsed -= h.helpTime;
+      else vActive++;
+    }
+    const vRemaining = HANG_UP_HELP_SLOTS - vActive;
+    if (vRemaining === 0) {
+      logInfo(`✅ 加钟完成: 补了 ${success} 次,服务器确认槽位已补满`);
+    } else {
+      logWarn(`⚠️ 加钟后仍有 ${vRemaining} 个空槽位(补了 ${success} 次,失败 ${fail} 次)`);
+    }
+  } catch {
+    logInfo(`加钟完成: 补了 ${success} 次,验证状态读取失败`);
+  }
+
+  await logToDb(
+    task.id, task.name, token.name, "fillHangup",
+    fail > 0 ? "partial" : "success",
+    `补钟 ${success}/${remaining},失败 ${fail}`,
+  );
+}
+
 // ==================== 竞技场自动抢分(动态 handler) ====================
 /**
  * dailyBundle handler — 一键清日常 (完整搬运前端 DailyTaskRunner)
@@ -733,8 +839,34 @@ async function runDailyBundle(client, token, roleInfo, task) {
   // 开木质宝箱(condition=7,一次开 10 个满足 3 次要求)
   await tryCmd("item_openbox", { itemId: 2001, number: 10 }, "开启木质宝箱");
 
-  // ================ 2. 领取挂机奖励 + 盐罐 ================
+  // ================ 2. 领取挂机奖励 + 加钟 ================
   await tryCmd("system_claimhangupreward", {}, "领取挂机奖励");
+  // 加钟:先读状态,只补空槽位
+  try {
+    const hRole = await client.sendWithPromise("role_getroleinfo", {}, 10000);
+    const hHangUp = (hRole?.role || hRole)?.hangUp;
+    const hHelpers = hHangUp?.helpFriend || [];
+    const hServerTime = client.serverTime || Date.now();
+    let hElapsed = Math.max(hServerTime / 1000 - (hHangUp?.checkTime || 0), 0);
+    let hActive = 0;
+    for (const h of hHelpers) {
+      if (hElapsed >= (h?.helpTime || 0)) hElapsed -= h.helpTime;
+      else hActive++;
+    }
+    const hRemaining = HANG_UP_HELP_SLOTS - hActive;
+    if (hRemaining > 0) {
+      addLog("INFO", "task", `${tag} 挂机加钟: 槽位 ${hActive}/${HANG_UP_HELP_SLOTS},补 ${hRemaining} 次`, { taskId: task.id });
+      for (let i = 0; i < hRemaining; i++) {
+        const beforeOk = ok;
+        await tryCmd("system_mysharecallback", { isSkipShareCard: true, type: 2 }, null);
+        if (ok === beforeOk) break; // 服务器返回已满/错误,停止
+      }
+    } else {
+      addLog("INFO", "task", `${tag} 挂机加钟: 槽位已满,跳过`, { taskId: task.id });
+    }
+  } catch (e) {
+    addLog("WARN", "task", `${tag} 挂机加钟: 状态读取失败,跳过 (${e.message?.substring(0, 60)})`, { taskId: task.id });
+  }
   // 盐罐循环:停 → 领 → 开
   await tryCmd("bottlehelper_stop", {}, "盐罐停");
   await tryCmd("bottlehelper_claim", {}, "盐罐领奖");
