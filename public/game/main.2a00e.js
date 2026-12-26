@@ -394,14 +394,6 @@ window.loadRemoteBundleVers = async function () {
 
   const bundleVers = window.parseRemoteBundleVers(settingsObj)
   Object.assign(window._CCSettings.bundleVers, bundleVers)
-  // 回填服务端下发的 COMMIT_ID 到全局，避免网络层签名时读到空值被服务端判为“客户端数据异常”
-  // 只填空字段，不覆盖远端游戏包自行设置的 CODE_VERSION 等
-  if (bundleVers && bundleVers.COMMIT_ID) {
-    if (!window.COMMIT_ID) window.COMMIT_ID = bundleVers.COMMIT_ID
-    if (!window.CONFIG_COMMIT_ID) window.CONFIG_COMMIT_ID = bundleVers.COMMIT_ID
-    if (!window.RESOURCES_COMMIT_ID) window.RESOURCES_COMMIT_ID = bundleVers.COMMIT_ID
-    console.log('[remoteAssets] 已回填 COMMIT_ID =', window.COMMIT_ID)
-  }
   console.log('[remoteAssets] 远程版本已拉取', {
     launcher: bundleVers.launcher,
     game: bundleVers.game,
