@@ -1,23 +1,80 @@
 /**
- * WebSocket / HTTP 诊断钩子（默认完全不生效）
+ * WebSocket / HTTP 诊断钩子（默认完全不生效，不设开关时只读一次开关就返回）
  *
- * 开启：控制台执行 localStorage.setItem('xyzw:wsdebug', '1') 然后重新加载
- * 关闭：localStorage.removeItem('xyzw:wsdebug')
- * 导出：在游戏页控制台执行 __wsdump() 可拿到 JSON 字符串
+ * 开启（只需在 /multi-game 或 /game 页面的控制台执行一次）：
+ *   localStorage.setItem('xyzw:wsdebug', '1')
+ * 之后所有账号窗口（含批量多开、重新加载）都会自动录制，活动期间无需任何操作。
  *
- * 用途：抓取与服务端之间的真实收发帧，用于排查服务端下发的错误提示。
+ * 活动结束后一次性导出（在同一个页面的控制台执行）：
+ *   copy(__wsExportAll())
+ * 清空：
+ *   __wsClearAll()
+ *
+ * 关闭录制：
+ *   localStorage.removeItem('xyzw:wsdebug')
+ *
+ * 说明：批量多开时每个账号的 localStorage 被 multi-game:<scope>: 前缀隔离，
+ * 因此开关读取与数据落地都统一走顶层窗口的 localStorage（同源可访问），
+ * 这样只需设置一次、导出一次，就能覆盖全部账号。
  * 注意：导出内容含 roleToken 等敏感信息，外发前请自行打码。
  */
 (function () {
-  try {
-    if (localStorage.getItem("xyzw:wsdebug") !== "1") return;
-  } catch (e) {
-    return;
+  var TOP = window.top || window;
+  var FLAG = "xyzw:wsdebug";
+  var LOG_PREFIX = "xyzw:wslog:";
+
+  function enabled() {
+    try {
+      if (TOP.localStorage && TOP.localStorage.getItem(FLAG) === "1") return true;
+    } catch (e) {
+      /* 跨域或被禁用时忽略 */
+    }
+    try {
+      if (localStorage.getItem(FLAG) === "1") return true;
+    } catch (e) {
+      /* ignore */
+    }
+    return false;
   }
 
-  var MAX = 800;
-  var MAX_LEN = 800;
+  if (!enabled()) return;
+
+  var MAX_ITEMS = 250;
+  var MAX_LEN = 300;
+  var FLUSH_EVERY = 20;
+
+  function accountLabel() {
+    var re = /[?&]bin_id=([^&]+)/;
+    var hit = re.exec(window.location.search);
+    if (!hit && window.parent && window.parent !== window) {
+      try {
+        hit = re.exec(window.parent.location.search);
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    return hit ? decodeURIComponent(hit[1]) : "single";
+  }
+
+  var label = accountLabel();
+  var storeKey = LOG_PREFIX + label;
   var log = [];
+  var pending = 0;
+
+  function flush() {
+    try {
+      TOP.localStorage.setItem(storeKey, JSON.stringify(log));
+    } catch (e) {
+      /* 配额超限时丢弃最旧的一半再试一次 */
+      try {
+        log = log.slice(-Math.floor(MAX_ITEMS / 2));
+        TOP.localStorage.setItem(storeKey, JSON.stringify(log));
+      } catch (e2) {
+        /* ignore */
+      }
+    }
+    pending = 0;
+  }
 
   function push(dir, data) {
     try {
@@ -30,10 +87,11 @@
         text = String(data);
       }
       if (text.length > MAX_LEN) text = text.slice(0, MAX_LEN) + "…";
-      if (log.length >= MAX) log.shift();
+      if (log.length >= MAX_ITEMS) log.shift();
       log.push({ t: Date.now(), dir: dir, data: text });
+      if (++pending >= FLUSH_EVERY) flush();
     } catch (err) {
-      /* 忽略序列化异常，避免影响游戏 */
+      /* 任何异常都不能影响游戏 */
     }
   }
 
@@ -80,11 +138,50 @@
     };
   }
 
+  window.addEventListener("pagehide", flush);
+
   window.__wsdump = function () {
     return JSON.stringify(log);
   };
 
-  console.info(
-    "[ws-debug] 已启用，共记录 " + log.length + " 条；执行 __wsdump() 导出",
-  );
+  // 顶层统一导出/清空，覆盖所有账号
+  TOP.__wsExportAll = function () {
+    flush();
+    var result = {};
+    try {
+      var ls = TOP.localStorage;
+      for (var i = 0; i < ls.length; i++) {
+        var k = ls.key(i);
+        if (k && k.indexOf(LOG_PREFIX) === 0) {
+          try {
+            result[k.slice(LOG_PREFIX.length)] = JSON.parse(ls.getItem(k));
+          } catch (e) {
+            /* ignore */
+          }
+        }
+      }
+    } catch (e) {
+      /* ignore */
+    }
+    return JSON.stringify(result);
+  };
+
+  TOP.__wsClearAll = function () {
+    try {
+      var ls = TOP.localStorage;
+      var keys = [];
+      for (var i = 0; i < ls.length; i++) {
+        var k = ls.key(i);
+        if (k && k.indexOf(LOG_PREFIX) === 0) keys.push(k);
+      }
+      keys.forEach(function (k) {
+        ls.removeItem(k);
+      });
+    } catch (e) {
+      /* ignore */
+    }
+    return "cleared";
+  };
+
+  console.info("[ws-debug] 已启用，账号=" + label + "，活动结束后执行 __wsExportAll() 导出");
 })();
