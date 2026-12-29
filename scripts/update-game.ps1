@@ -265,7 +265,7 @@ if (-not $SkipDeploy) {
     Write-Log "INFO" "Deploying to Cloudflare Pages..."
     Push-Location $ProjectRoot
     try {
-        $deployOut = npx.cmd wrangler pages deploy dist --project-name=xyzw-web-helper --branch main 2>&1
+        $deployOut = npx.cmd wrangler pages deploy dist --project-name=xyzw-web-helper --branch zyd 2>&1
         if ($LASTEXITCODE -ne 0) {
             Write-Log "ERROR" "Deploy failed"
             Write-Log "ERROR" "$deployOut"

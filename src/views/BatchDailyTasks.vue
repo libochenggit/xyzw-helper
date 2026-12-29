@@ -14,13 +14,22 @@
             gap: 12px;
           "
         >
-          <div style="display: flex; align-items: center; gap: 16px">
+          <div
+            style="
+              display: flex;
+              align-items: center;
+              gap: 16px;
+              flex-wrap: wrap;
+              min-width: 0;
+            "
+          >
             <h2>批量日常任务</h2>
             <div
               style="
                 display: flex;
                 align-items: center;
                 gap: 12px;
+                flex-wrap: wrap;
                 padding: 8px 12px;
                 background-color: #f8f9fa;
                 border-radius: 8px;
@@ -41,7 +50,7 @@
               <div v-else style="font-size: 14px; color: #6c757d">
                 暂无定时任务
               </div>
-              <div style="display: flex; gap: 8px">
+              <div style="display: flex; gap: 8px; flex-wrap: wrap">
                 <n-button type="primary" size="small" @click="openTaskModal">
                   新增定时任务
                 </n-button>
@@ -771,6 +780,7 @@
             </div>
           </template>
           <n-progress
+            class="log-progress"
             type="line"
             :percentage="currentProgress"
             indicator-placement="inside"
@@ -6641,7 +6651,8 @@ const stopBatch = () => {
 <style scoped>
 .batch-daily-tasks {
   padding: 20px;
-  height: 100vh;
+  /* 顶部导航 64px + 1px 边框：用视口高度减去导航，避免整页出现纵向滚动条导致日志面板被推出视口 */
+  height: calc(100vh - 65px);
   box-sizing: border-box;
   overflow: hidden;
 }
@@ -6656,6 +6667,7 @@ const stopBatch = () => {
 .left-column {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   min-width: 0;
   padding-right: 8px;
 }
@@ -6665,7 +6677,9 @@ const stopBatch = () => {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  height: 700px;
+  /* 跟随左列高度自适应，避免固定 700px 高于视口时面板底部被裁掉 */
+  height: 100%;
+  min-height: 0;
 }
 
 .page-header {
@@ -6684,6 +6698,9 @@ const stopBatch = () => {
   height: 100%;
   display: flex;
   flex-direction: column;
+  /* 日志区与卡片圆角边界对齐，内部滚动条不会跑到面板外侧 */
+  overflow: hidden;
+  min-height: 0;
 }
 
 .custom-card-header {
@@ -6706,7 +6723,7 @@ const stopBatch = () => {
   align-items: center;
   gap: 12px;
   justify-content: flex-end;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 /* Cron Parser Styles */
@@ -6761,6 +6778,13 @@ const stopBatch = () => {
   flex-direction: column;
   overflow: hidden;
   min-height: 0; /* flex 布局中必须！允许子元素收缩触发 overflow */
+  /* 去掉卡片内边距，让日志列表贴住面板左右边框和底部 */
+  padding: 0;
+}
+
+.log-progress {
+  margin: 8px 16px 10px;
+  flex-shrink: 0;
 }
 
 .log-header-controls {
@@ -6772,12 +6796,13 @@ const stopBatch = () => {
 .log-container {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden; /* 禁止日志区出现横向滚动条 */
   background: #f5f5f5;
-  padding: 10px;
-  border-radius: 4px;
-  margin-top: 10px;
+  padding: 10px 12px;
   font-family: monospace;
   min-height: 0; /* flex 布局中必须！否则内容撑开不触发 overflow */
+  /* 超长连续字符（token、报名串等）强制换行，避免撑出横向溢出 */
+  overflow-wrap: anywhere;
 }
 
 .log-item {
@@ -6906,7 +6931,8 @@ const stopBatch = () => {
 @media (max-width: 768px) {
   .batch-daily-tasks {
     padding: 12px;
-    height: 100vh;
+    /* 移动端导航 56px + 1px 边框 */
+    height: calc(100vh - 57px);
     overflow-y: auto;
     overflow-x: hidden;
   }
